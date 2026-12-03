@@ -1,6 +1,3 @@
-
-"use strict";
-
 // ============================================================
 // utils/aiGenerator.js — AI Interview Question Generator
 // Supports arbitrary categories, bilingual MCQs, bank generation,
@@ -883,144 +880,148 @@ async function generateInterviewQuestions(
   return questions.slice(0, requested);
 }
 
-// ============================================================
-// RESUME QUESTION GENERATION
-// ============================================================
 
-async function extractResumeTopics(resumeText) {
-  const snippet = String(resumeText || "").slice(0, 6000);
-
-  if (!snippet.trim()) {
-    return ["Technical Skills", "Problem Solving", "Core Concepts"];
-  }
-
-  const prompt = `
-Analyze this resume and extract up to 8 specific interview topics.
-
-Return JSON only:
-{"topics":["topic1","topic2","topic3"]}
-
-Resume:
-"""
-${snippet}
-"""
-`;
-
-  try {
-    const response = await callGemini(prompt, DEFAULT_TIMEOUT_MS);
-    const start = response.indexOf("{");
-    const end = response.lastIndexOf("}");
-
-    if (start >= 0 && end > start) {
-      const parsed = JSON.parse(response.slice(start, end + 1));
-
-      if (Array.isArray(parsed.topics)) {
-        const topics = parsed.topics
-          .filter((topic) => typeof topic === "string")
-          .map((topic) => topic.trim())
-          .filter(Boolean)
-          .slice(0, 8);
-
-        if (topics.length) return topics;
-      }
-    }
-  } catch (error) {
-    console.warn("[RESUME] Topic extraction failed:", error.message);
-  }
-
-  return ["Technical Skills", "Problem Solving", "Core Concepts"];
-}
+ // ============================================================
+ // RESUME QUESTION GENERATION — QUALITY FIRST
+ // ============================================================
 
 async function generateResumeQuestions(resumeText, count = 50) {
-  if (!String(resumeText || "").trim()) {
-    throw new Error("Resume text is empty");
+  const text = String(resumeText || "").trim();
+
+  if (text.length < 50) {
+    throw new Error("Resume text is too short to generate interview questions.");
   }
 
-  const requested = Math.min(
-    Math.max(Number(count) || 1, 1),
-    MAX_QUESTION_COUNT
+  const requestedCount = Math.min(
+    Math.max(Number(count) || 10, 1),
+    50
   );
 
-  const topics = await extractResumeTopics(resumeText);
+  const resume = text.slice(0, 12000);
+  const questions = [];
   const seen = new Set();
-  const all = [];
-  const resume = String(resumeText).slice(0, 5000);
 
-  console.log("[RESUME] Topics:", topics.join(", "));
+  const batchSize = 8;
+  const maxRounds = Math.ceil(requestedCount / batchSize) + 2;
 
-  for (
-    let round = 0;
-    round < Math.ceil(requested / 8) + 3 && all.length < requested;
-    round++
-  ) {
+  for (let round = 0; round < maxRounds; round++) {
+    if (questions.length >= requestedCount) break;
     if (isQuotaExhausted()) break;
 
-    const topic = topics[round % topics.length];
-    const missing = Math.min(8, requested - all.length);
+    const remaining = requestedCount - questions.length;
+    const currentBatch = Math.min(batchSize, remaining);
 
     const prompt = `
-You are an expert interviewer.
-Generate ${missing} distinct MCQ interview questions about "${topic}"
-based on this resume:
+You are an expert technical and HR interviewer.
 
+Generate up to ${currentBatch} high-quality interview MCQs
+based ONLY on the candidate's resume.
+
+RESUME:
 """
 ${resume}
 """
 
-Every question and option must include English and Hindi in Devanagari.
-Exactly four distinct options per question.
-Each option needs English and Hindi explanations.
-correctAnswer must exactly match the correct option's text_en.
-Return only a JSON array. No Markdown or commentary.
+STRICT RULES:
+1. Questions must be directly relevant to the actual resume.
+2. Prioritize skills, technologies, tools, projects, architecture,
+   practical implementation, troubleshooting and relevant experience.
+3. Include relevant HR questions only when supported by the resume.
+4. Never invent skills, projects, experience or achievements.
+5. Never generate unrelated GK or filler questions.
+6. Avoid duplicate questions and repeated concepts.
+7. Return fewer questions rather than low-quality questions.
+8. Every question must have exactly four distinct options.
+9. Question, options and explanations must be bilingual.
+10. English and Hindi must be in separate fields.
+11. correctAnswer must exactly match the correct option's English text.
+12. Return valid JSON array only.
 
-Schema:
+IMPORTANT: Follow this exact JSON schema because the application
+validates these field names:
+
 [
   {
-    "question_en": "Example question?",
-    "question_hi": "उदाहरण प्रश्न?",
+    "question_en": "English question?",
+    "question_hi": "हिंदी में प्रश्न?",
+    "type": "technical",
+    "topic": "Resume skill or project",
+    "difficulty": "Medium",
     "options": [
-      {"text_en":"Option A","text_hi":"विकल्प A","explanation_en":"Explanation","explanation_hi":"व्याख्या"},
-      {"text_en":"Option B","text_hi":"विकल्प B","explanation_en":"Explanation","explanation_hi":"व्याख्या"},
-      {"text_en":"Option C","text_hi":"विकल्प C","explanation_en":"Explanation","explanation_hi":"व्याख्या"},
-      {"text_en":"Option D","text_hi":"विकल्प D","explanation_en":"Explanation","explanation_hi":"व्याख्या"}
+      {
+        "text_en": "English option A",
+        "text_hi": "हिंदी विकल्प A",
+        "explanation_en": "English explanation.",
+        "explanation_hi": "हिंदी में व्याख्या।"
+      },
+      {
+        "text_en": "English option B",
+        "text_hi": "हिंदी विकल्प B",
+        "explanation_en": "English explanation.",
+        "explanation_hi": "हिंदी में व्याख्या।"
+      },
+      {
+        "text_en": "English option C",
+        "text_hi": "हिंदी विकल्प C",
+        "explanation_en": "English explanation.",
+        "explanation_hi": "हिंदी में व्याख्या।"
+      },
+      {
+        "text_en": "English option D",
+        "text_hi": "हिंदी विकल्प D",
+        "explanation_en": "English explanation.",
+        "explanation_hi": "हिंदी में व्याख्या।"
+      }
     ],
-    "correctAnswer":"Option A",
-    "topic":${JSON.stringify(topic)},
-    "difficulty":"Medium"
+    "correctAnswer": "Exact English text of correct option"
   }
 ]
+
+Do not repeat these previously generated questions:
+${JSON.stringify(questions.map(q => q.question))}
 `;
 
     try {
       const response = await callGemini(prompt, DEFAULT_TIMEOUT_MS);
       const parsed = parseJsonArray(response);
+
+      if (!Array.isArray(parsed)) continue;
+
+      // Existing normalizer requires question_en/question_hi
+      // and text_en/text_hi, so keep this schema unchanged.
       const fresh = normalizeGeneratedArray(parsed, seen);
-      all.push(...fresh.slice(0, missing));
+
+      questions.push(...fresh.slice(0, remaining));
 
       console.log(
-        `[RESUME] Round ${round + 1}: +${fresh.length}; total=${all.length}/${requested}`
+        `[RESUME] Batch ${round + 1}: +${fresh.length}; total=${questions.length}/${requestedCount}`
       );
     } catch (error) {
-      console.error(`[RESUME] Round ${round + 1} failed:`, error.message);
+      console.warn("[RESUME] Batch generation failed:", error.message);
     }
 
-    if (all.length < requested) await sleep(400);
+    if (questions.length < requestedCount) {
+      await sleep(400);
+    }
   }
 
-  if (!all.length) {
+  if (!questions.length) {
     throw new Error(
-      "No valid resume questions generated. Check Gemini API, quota, and logs."
+      "Could not generate valid bilingual resume questions. Please try again."
     );
   }
 
-  return all.slice(0, requested);
+  console.log(
+    `[RESUME] Generated ${questions.length}/${requestedCount} quality questions`
+  );
+
+  return questions.slice(0, requestedCount);
 }
 
 async function generateResumeQuestionsFast(resumeText, count = 30) {
-  // Keep the fast export available to existing route imports.
-  // The same validated generator is used to avoid inconsistent MCQ validation.
   return generateResumeQuestions(resumeText, count);
 }
+
 
 // ============================================================
 // EXPORTS — keep names compatible with existing routes
