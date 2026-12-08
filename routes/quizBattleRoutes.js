@@ -234,9 +234,10 @@ function getParticipantView(participant, room) {
 function getBattleResponse(room, userId) {
   const me = getParticipant(room, userId);
 
-  const opponent = room.participants.find(
-    (participant) => String(participant.user) !== String(userId)
-  );
+ const opponent = room.participants.find(
+  (participant) =>
+    String(participant.user?._id || participant.user) !== String(userId)
+);
 
   const isCompleted =
     room.participants.length === 2 &&
@@ -275,16 +276,23 @@ function getBattleResponse(room, userId) {
     me: getParticipantView(me, room),
     opponent: getParticipantView(opponent, room),
 
-    results: isCompleted
+   results: isCompleted
   ? room.participants.map((participant) => ({
-      user: participant.user,
+      user: participant.user?._id
+        ? {
+            _id: participant.user._id,
+            name: participant.user.name || "",
+            email: participant.user.email || "",
+          }
+        : participant.user,
+
       status: participant.status,
-      correctQuestions: participant.correctQuestions,
-      wrongQuestions: participant.wrongQuestions,
-      skippedQuestions: participant.skippedQuestions,
-      score: participant.score,
-      percentage: participant.percentage,
-      timeTakenSeconds: participant.timeTakenSeconds,
+      correctQuestions: participant.correctQuestions || 0,
+      wrongQuestions: participant.wrongQuestions || 0,
+      skippedQuestions: participant.skippedQuestions || 0,
+      score: participant.score || 0,
+      percentage: participant.percentage || 0,
+      timeTakenSeconds: participant.timeTakenSeconds || 0,
 
       answerReview: getAnswerReview(
         room.questions,
@@ -292,7 +300,6 @@ function getBattleResponse(room, userId) {
       ),
     }))
   : null,
-
     winner,
     completedAt: room.completedAt,
   };
@@ -560,7 +567,8 @@ router.get("/:roomCode", async (req, res) => {
     const userId = getUserId(req);
     const roomCode = String(req.params.roomCode || "").trim().toUpperCase();
 
-    const room = await QuizBattle.findOne({ roomCode });
+    const room = await QuizBattle.findOne({ roomCode })
+      .populate("participants.user", "name email");
 
     if (!room) {
       return res.status(404).json({ message: "Battle room not found" });

@@ -1686,10 +1686,22 @@ const result = await agentCaller(
     }
 
     // ==========================================================
+    // FAST PATH: Handle casual greetings before AI routing.
+    const fastChat = this._parseChat(trimmed);
+    if (fastChat) {
+      return fastChat;
+    }
+
 // CENTRAL INTENT ROUTER
 // Existing deterministic parsers remain first-class.
 // AI router is used only when they cannot understand input.
 // ==========================================================
+    // ALEX_EARLY_CHAT_BYPASS
+    // Simple greetings and small talk must never wait for Gemini.
+    const earlyChat = this._parseChat(trimmed);
+    if (earlyChat && earlyChat.success && earlyChat.action === "chat") {
+      return earlyChat;
+    }
 
 const routerContext = {
   ownerId: context.ownerId || "anonymous",
@@ -2459,7 +2471,7 @@ FORMAT:
       input.toLowerCase().trim();
 
     const isGreeting =
-      /^(hye|hey|hi+|hlo|hello+|namaste|namaskar|salam|aoa|yo|oye|hellos?|greetings?)\b/i.test(lower) ||
+      /^(hye|hey|hi+|hlo|helo|hello+|namaste|namaskar|salam|aoa|yo|oye|hellos?|greetings?)\b/i.test(lower) ||
       /^(good\s+(morning|afternoon|evening|night))\b/i.test(lower) ||
       /^(alex)\s*[.!]?\s*$/i.test(lower);
 
@@ -4115,6 +4127,51 @@ if (autoRepairIntent) {
   originalInput,
   owner = null
 ) {
+
+  // ALEX GREETING FAST PATH: never call Gemini for a simple greeting.
+  const quickText = String(
+    parameters?.currentMessage || originalInput || ""
+  ).trim();
+
+  if (
+    /^(?:hye|h(?:e?l+o+|ey+)|hi+|namaste|namaskar)(?:\s+alex)?[.!?,\s]*$/i.test(quickText)
+  ) {
+    const greeting = "Hello! Main ALEX hoon. Bolo, kya help chahiye?";
+
+    try {
+      if (typeof chatMemory.saveMessage === "function") {
+        const greetingSession = parameters?.sessionId || "default";
+        const greetingOwner = parameters?.ownerId || this._ownerIdOf(owner);
+
+        await chatMemory.saveMessage(
+          greetingSession,
+          "owner",
+          quickText.slice(0, 2000),
+          { ownerId: greetingOwner }
+        );
+
+        await chatMemory.saveMessage(
+          greetingSession,
+          "assistant",
+          greeting,
+          { ownerId: greetingOwner }
+        );
+      }
+    } catch (memoryError) {
+      console.warn(
+        "[ALEX] Greeting memory save unavailable:",
+        memoryError?.message || memoryError
+      );
+    }
+
+    return {
+      success: true,
+      message: greeting,
+      mode: "chat-fast",
+      chatType: "greeting"
+    };
+  }
+
   const FALLBACK =
     "Gemini abhi temporarily unavailable hai. Aapka message receive ho gaya hai, lekin AI response generate nahi ho paya.";
 
@@ -4321,7 +4378,7 @@ async _handleGenerateReel(parameters, originalInput) {
         .toString(36)
         .slice(2, 8)}`;
 
-    const job = generator.startJob({
+    const job = await generator.startJob({
       prompt,
       jobId,
     });

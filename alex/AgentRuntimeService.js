@@ -314,6 +314,7 @@ class AgentRuntimeService {
         const result =
           await this.manager.checkHealth();
 
+        
         const healthy =
           result?.healthy === true ||
           result?.success === true ||
@@ -321,22 +322,21 @@ class AgentRuntimeService {
           result?.status === "ready";
 
         if (!healthy) {
-          this.status =
-            SERVICE_STATUS.DEGRADED;
+          this.status = SERVICE_STATUS.DEGRADED;
         } else if (
           this.status !== SERVICE_STATUS.STOPPED
         ) {
-          this.status =
-            SERVICE_STATUS.READY;
+          this.status = SERVICE_STATUS.READY;
         }
 
         return {
-          success: true,
+          success: healthy,
           healthy,
           status: this.status,
           result,
           timestamp: new Date().toISOString(),
         };
+
       }
     );
   }

@@ -1,7 +1,8 @@
+
 /*
  * ============================================================
  * ALEX — AGENT ASSISTANT CORE
- * Version: 2.0.0
+ * Version: 2.1.0
  * ============================================================
  *
  * PURPOSE
@@ -17,7 +18,9 @@
  *   • Autonomous tasks
  *   • Project/system operations
  *   • Capability inspection
- *   • Live weather (read-only)
+ *   • Live weather
+ *   • Weather forecast (up to 16 days, API permitting)
+ *   • Historical weather (archive availability permitting)
  *
  * IMPORTANT
  * ---------
@@ -45,7 +48,7 @@ const {
 // CONSTANTS
 // ============================================================
 
-const VERSION = "2.0.0";
+const VERSION = "2.1.0";
 
 const STATUS = Object.freeze({
   COMPLETED: "completed",
@@ -148,9 +151,185 @@ function normalizeSessionId(sessionId) {
 }
 
 // ============================================================
+// WEATHER DATE HELPERS
+// ============================================================
+
+function padNumber(value) {
+  return String(value).padStart(2, "0");
+}
+
+function formatDateISO(date) {
+  return [
+    date.getUTCFullYear(),
+    padNumber(date.getUTCMonth() + 1),
+    padNumber(date.getUTCDate()),
+  ].join("-");
+}
+
+function parseISODate(value) {
+  const match = stringValue(value).match(
+    /^(\d{4})-(\d{1,2})-(\d{1,2})$/
+  );
+
+  if (!match) {
+    return null;
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+
+  const date = new Date(
+    Date.UTC(year, month - 1, day)
+  );
+
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return formatDateISO(date);
+}
+
+function parseWrittenDate(message) {
+  const text = stringValue(message);
+
+  // YYYY-MM-DD
+  const isoMatch = text.match(
+    /\b(\d{4}-\d{1,2}-\d{1,2})\b/
+  );
+
+  if (isoMatch) {
+    return parseISODate(isoMatch[1]);
+  }
+
+  // DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY
+  const localMatch = text.match(
+    /\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})\b/
+  );
+
+  if (!localMatch) {
+    return null;
+  }
+
+  const day = Number(localMatch[1]);
+  const month = Number(localMatch[2]);
+  const year = Number(localMatch[3]);
+
+  const date = new Date(
+    Date.UTC(year, month - 1, day)
+  );
+
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return formatDateISO(date);
+}
+
+function shiftDate(dateString, amount, unit) {
+  const parsed = parseISODate(dateString);
+
+  if (!parsed) {
+    throw new Error("Invalid weather date.");
+  }
+
+  const date = new Date(
+    `${parsed}T12:00:00.000Z`
+  );
+
+  const normalizedUnit =
+    stringValue(unit).toLowerCase();
+
+  if (
+    normalizedUnit === "year" ||
+    normalizedUnit === "years" ||
+    normalizedUnit === "saal"
+  ) {
+    date.setUTCFullYear(
+      date.getUTCFullYear() + amount
+    );
+  } else if (
+    normalizedUnit === "month" ||
+    normalizedUnit === "months" ||
+    normalizedUnit === "mahina" ||
+    normalizedUnit === "mahine"
+  ) {
+    date.setUTCMonth(
+      date.getUTCMonth() + amount
+    );
+  } else if (
+    normalizedUnit === "week" ||
+    normalizedUnit === "weeks" ||
+    normalizedUnit === "hafta" ||
+    normalizedUnit === "hafte"
+  ) {
+    date.setUTCDate(
+      date.getUTCDate() + amount * 7
+    );
+  } else {
+    date.setUTCDate(
+      date.getUTCDate() + amount
+    );
+  }
+
+  return formatDateISO(date);
+}
+
+function daysBetween(startDate, endDate) {
+  const start = parseISODate(startDate);
+  const end = parseISODate(endDate);
+
+  if (!start || !end) {
+    return 0;
+  }
+
+  const startTime = new Date(
+    `${start}T00:00:00.000Z`
+  ).getTime();
+
+  const endTime = new Date(
+    `${end}T00:00:00.000Z`
+  ).getTime();
+
+  return Math.round(
+    (endTime - startTime) / 86400000
+  );
+}
+
+function formatDisplayDate(dateString) {
+  const parsed = parseISODate(dateString);
+
+  if (!parsed) {
+    return stringValue(dateString) || "Unknown date";
+  }
+
+  const date = new Date(
+    `${parsed}T12:00:00.000Z`
+  );
+
+  return date.toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+function getTodayISO() {
+  return formatDateISO(new Date());
+}
+
+// ============================================================
 // LIVE WEATHER HELPERS
 // Read-only public weather data from Open-Meteo.
-// Does not execute computer or owner-only actions.
 // ============================================================
 
 function isWeatherRequest(message) {
@@ -169,81 +348,279 @@ function isWeatherRequest(message) {
     /\btapman\b/i.test(text) ||
     /\bhumidity\b/i.test(text) ||
     /\brainfall\b/i.test(text) ||
+    /\brain\b/i.test(text) ||
     /\bbarish\b/i.test(text) ||
     /\bbaarish\b/i.test(text) ||
+    /\bprecipitation\b/i.test(text) ||
+    /\bwind speed\b/i.test(text) ||
     /तापमान|मौसम|बारिश|बरसात/.test(text)
   );
 }
 
-function extractWeatherLocation(message) {
+/*
+ * Parse whether the user wants:
+ *
+ * current:
+ *   Bhiwani ka weather batao
+ *
+ * forecast:
+ *   Bhiwani ka kal ka weather
+ *   agle 7 din ka forecast
+ *
+ * historical:
+ *   10 din pehle ka weather
+ *   2 saal pehle ka weather
+ *   2024-01-15 ka weather
+ */
+function parseWeatherRequest(message) {
   const text = stringValue(message);
+  const lower = text.toLowerCase();
+
+  const today = getTodayISO();
+
+  const explicitDate = parseWrittenDate(text);
+
+  const historicalWords =
+    /\b(ago|before|earlier|historical|history|pehle|pahle|purana|purane|pichhle|pichle|previous|last year|last month|last week)\b/i
+      .test(lower);
+
+  const relativeMatch = lower.match(
+    /\b(\d{1,4})\s*(days?|din|dino|day|weeks?|hafte?|hafton|months?|mahine?|mahino|years?|saal|saalon)\s*(?:ago|pehle|pahle|back|earlier)?\b/i
+  );
+
+  const reverseRelativeMatch = lower.match(
+    /\b(?:ago|pehle|pahle|back)\s*(\d{1,4})\s*(days?|din|weeks?|hafte?|months?|mahine?|years?|saal)\b/i
+  );
+
+  if (
+    explicitDate &&
+    (
+      historicalWords ||
+      daysBetween(explicitDate, today) >= 0
+    )
+  ) {
+    const difference = daysBetween(
+      explicitDate,
+      today
+    );
+
+    if (difference >= 0) {
+      return {
+        mode: "historical",
+        startDate: explicitDate,
+        endDate: explicitDate,
+        requestedDays: 1,
+        description: "specified historical date",
+      };
+    }
+
+    return {
+      mode: "forecast",
+      startDate: explicitDate,
+      endDate: explicitDate,
+      requestedDays: 1,
+      description: "specified forecast date",
+    };
+  }
+
+  const relative = relativeMatch || reverseRelativeMatch;
+
+  if (relative && historicalWords) {
+    const amount = Number(relative[1]);
+
+    const unit = stringValue(relative[2])
+      .toLowerCase();
+
+    if (
+      Number.isFinite(amount) &&
+      amount > 0 &&
+      amount <= 10000
+    ) {
+      const normalizedUnit =
+        /year|saal/.test(unit)
+          ? "years"
+          : /month|mahine|mahino/.test(unit)
+            ? "months"
+            : /week|hafte|hafton/.test(unit)
+              ? "weeks"
+              : "days";
+
+      const historicalDate = shiftDate(
+        today,
+        -amount,
+        normalizedUnit
+      );
+
+      return {
+        mode: "historical",
+        startDate: historicalDate,
+        endDate: historicalDate,
+        requestedDays: 1,
+        description: `${amount} ${normalizedUnit} ago`,
+      };
+    }
+  }
+
+  // Explicit "N days ago" / "N din pehle"
+  const agoMatch = lower.match(
+    /\b(\d{1,4})\s*(days?|din|dino|weeks?|hafte?|months?|mahine?|years?|saal)\s*(ago|pehle|pahle|back)\b/i
+  );
+
+  if (agoMatch) {
+    const amount = Number(agoMatch[1]);
+    const unit = stringValue(agoMatch[2]).toLowerCase();
+
+    if (amount > 0 && amount <= 10000) {
+      const normalizedUnit =
+        /year|saal/.test(unit)
+          ? "years"
+          : /month|mahine/.test(unit)
+            ? "months"
+            : /week|hafte/.test(unit)
+              ? "weeks"
+              : "days";
+
+      const historicalDate = shiftDate(
+        today,
+        -amount,
+        normalizedUnit
+      );
+
+      return {
+        mode: "historical",
+        startDate: historicalDate,
+        endDate: historicalDate,
+        requestedDays: 1,
+        description: `${amount} ${normalizedUnit} ago`,
+      };
+    }
+  }
+
+  // Explicit tomorrow: "kal" is interpreted as tomorrow
+  // unless the message explicitly indicates a past date.
+  const tomorrowRequested =
+    /\b(tomorrow|tomorrow's|kal|agle din|agla din|next day)\b/i
+      .test(lower);
+
+  const forecastRequested =
+    /\b(forecast|upcoming|next|agle|agli|agla|aane wale|aane wala|coming|weather forecast)\b/i
+      .test(lower);
+
+  const weekRequested =
+    /\b(week|weekly|hafta|hafte|hafton|7 days|7 din|saat din|one week|1 week)\b/i
+      .test(lower);
+
+  const requestedDaysMatch = lower.match(
+    /\b(\d{1,2})\s*(days?|din|dino)\b/i
+  );
+
+  if (tomorrowRequested) {
+    const tomorrow = shiftDate(today, 1, "days");
+
+    return {
+      mode: "forecast",
+      startDate: tomorrow,
+      endDate: tomorrow,
+      requestedDays: 1,
+      targetDay: 1,
+      description: "tomorrow",
+    };
+  }
+
+  if (forecastRequested || weekRequested) {
+    let days = 7;
+
+    if (requestedDaysMatch) {
+      days = Number(requestedDaysMatch[1]);
+    }
+
+    const weekMatch = lower.match(
+      /\b(\d{1,2})\s*(weeks?|hafte?)\b/i
+    );
+
+    if (weekMatch) {
+      days = Number(weekMatch[1]) * 7;
+    }
+
+    days = Math.max(
+      1,
+      Math.min(days, 16)
+    );
+
+    return {
+      mode: "forecast",
+      startDate: today,
+      endDate: shiftDate(today, days - 1, "days"),
+      requestedDays: days,
+      description: `${days}-day forecast`,
+    };
+  }
+
+  return {
+    mode: "current",
+    startDate: today,
+    endDate: today,
+    requestedDays: 1,
+    description: "current weather",
+  };
+}
+
+function extractWeatherLocation(message) {
+  let text = stringValue(message);
+
+  if (!text) {
+    return "";
+  }
 
   /*
-   * Words that indicate the location phrase has ended.
+   * Remove temporal expressions first so that words such as
+   * "Bhiwani ka kal ka weather" resolve to Bhiwani.
    */
+  text = text
+    .replace(
+      /\b\d{4}-\d{1,2}-\d{1,2}\b/g,
+      " "
+    )
+    .replace(
+      /\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{4}\b/g,
+      " "
+    )
+    .replace(
+      /\b\d{1,4}\s*(?:days?|din|dino|weeks?|hafte?|months?|mahine?|years?|saal)\s*(?:ago|pehle|pahle|back|earlier)?\b/gi,
+      " "
+    )
+    .replace(
+      /\b(?:ago|pehle|pahle|back)\s*\d{1,4}\s*(?:days?|din|weeks?|hafte?|months?|mahine?|years?|saal)\b/gi,
+      " "
+    )
+    .replace(
+      /\b(?:today|tomorrow|yesterday|kal|aaj|parso|day after tomorrow|next week|this week|upcoming|forecast|historical|history|last year|last month|last week|agla|agle|agli|aane wale|aane wala|pichhle|pichle|purana|purane|abhi|currently|right now)\b/gi,
+      " "
+    );
+
   const stopWords = new Set([
-    "ka",
-    "ki",
-    "ke",
-    "hai",
-    "hain",
-    "h",
-    "batao",
-    "btao",
-    "batana",
-    "bta",
-    "kitna",
-    "kitni",
-    "kya",
-    "abhi",
-    "aaj",
-    "kal",
-    "today",
-    "tomorrow",
-    "now",
-    "currently",
-    "right",
-    "please",
-    "weather",
-    "forecast",
-    "temperature",
-    "temp",
-    "tempature",
-    "humidity",
-    "rain",
-    "rainfall",
-    "mausam",
-    "tapman",
-    "taapman",
-    "barish",
-    "baarish",
-    "degree",
-    "degrees",
-    "celsius",
-    "fahrenheit",
-    "bta",
-    "dikhao",
-    "bata",
-    "kitne",
-    "kaisa",
-    "kaisi",
-    "kesa",
-    "kesi",
-    "me",
-    "mein",
-    "and",
-    "or",
+    "ka", "ki", "ke",
+    "hai", "hain", "h",
+    "batao", "btao", "batana", "bta",
+    "kitna", "kitni", "kitne", "kya",
+    "weather", "forecast", "temperature",
+    "temp", "tempature", "humidity",
+    "rain", "rainfall", "precipitation",
+    "mausam", "tapman", "taapman",
+    "barish", "baarish", "degree", "degrees",
+    "celsius", "fahrenheit", "dikhao",
+    "kaisa", "kaisi", "kesa", "kesi",
+    "me", "mein", "and", "or", "please",
+    "tell", "show", "give", "what", "whats",
+    "is", "the", "of", "for", "in", "at",
+    "how", "much", "will", "be", "there",
+    "temperature", "humidity", "wind",
+    "speed", "tomorrow", "yesterday",
+    "today", "now", "live", "current",
+    "din", "pehle", "pahle", "ago",
+    "saal", "mahine", "hafte",
   ]);
 
-  /*
-   * Match common location phrases:
-   *   weather in Bhiwani
-   *   temperature at New Delhi
-   *   Haryana me Bhiwani ka temperature
-   *
-   * Using the last valid location phrase helps the
-   * "Haryana me Bhiwani..." format resolve to Bhiwani.
-   */
   const pattern =
     /(?:\bin\b|\bat\b|\bfor\b|\bme\b|\bmein\b)\s+([a-zA-ZÀ-ÿ][a-zA-ZÀ-ÿ'’-]*(?:\s+[a-zA-ZÀ-ÿ][a-zA-ZÀ-ÿ'’-]*){0,4})/gi;
 
@@ -283,13 +660,13 @@ function extractWeatherLocation(message) {
   }
 
   /*
-   * Handle messages that mention a city without "in/me/at":
-   * "Bhiwani ka temperature batao".
+   * If no preposition-based location was found,
+   * remove weather-related words and use the remaining text.
    */
   if (!selectedLocation) {
     const withoutWeatherWords = text
       .replace(
-        /\b(what|whats|what's|is|the|weather|forecast|temperature|tempature|temp|humidity|rainfall|rain|today|tomorrow|now|currently|right|please|tell|me|batao|btao|batana|bta|kitna|kitni|kitne|ka|ki|ke|hai|hain|h|abhi|aaj|kaisa|kaisi|degree|degrees|celsius|fahrenheit|mausam|tapman|taapman|barish|baarish)\b/gi,
+        /\b(what|whats|what's|is|the|weather|forecast|temperature|tempature|temp|humidity|rainfall|rain|today|tomorrow|yesterday|now|currently|right|please|tell|show|give|me|batao|btao|batana|bta|kitna|kitni|kitne|ka|ki|ke|hai|hain|h|abhi|aaj|kaisa|kaisi|degree|degrees|celsius|fahrenheit|mausam|tapman|taapman|barish|baarish|in|at|for|of|will|be|din|pehle|pahle|ago|saal|mahine|hafte|agle|agla|agli|forecast|historical|history|upcoming|next|week|weekly|days|day|months|years|ago|kal|parso)\b/gi,
         " "
       )
       .replace(/[?.,!;:]+/g, " ")
@@ -300,39 +677,16 @@ function extractWeatherLocation(message) {
       .filter(Boolean);
 
     const knownStates = new Set([
-      "haryana",
-      "punjab",
-      "rajasthan",
-      "delhi",
-      "uttar",
-      "pradesh",
-      "himachal",
-      "uttarakhand",
-      "bihar",
-      "jharkhand",
-      "gujarat",
-      "maharashtra",
-      "goa",
-      "karnataka",
-      "kerala",
-      "tamil",
-      "nadu",
-      "telangana",
-      "andhra",
-      "odisha",
-      "assam",
-      "sikkim",
-      "manipur",
-      "mizoram",
-      "nagaland",
-      "tripura",
-      "meghalaya",
-      "arunachal",
-      "chhattisgarh",
-      "madhya",
-      "west",
-      "bengal",
-      "uttaranchal",
+      "haryana", "punjab", "rajasthan",
+      "delhi", "uttar", "pradesh",
+      "himachal", "uttarakhand", "bihar",
+      "jharkhand", "gujarat", "maharashtra",
+      "goa", "karnataka", "kerala", "tamil",
+      "nadu", "telangana", "andhra", "odisha",
+      "assam", "sikkim", "manipur", "mizoram",
+      "nagaland", "tripura", "meghalaya",
+      "arunachal", "chhattisgarh", "madhya",
+      "west", "bengal", "uttaranchal",
     ]);
 
     const filtered = words.filter(
@@ -349,7 +703,9 @@ function extractWeatherLocation(message) {
     }
   }
 
-  return selectedLocation.trim();
+  return selectedLocation
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function getWeatherDescription(code) {
@@ -388,7 +744,11 @@ function getWeatherDescription(code) {
     "Weather condition unavailable";
 }
 
-async function fetchLiveWeather(location) {
+// ============================================================
+// WEATHER LOCATION LOOKUP
+// ============================================================
+
+async function findWeatherLocation(location) {
   const normalizedLocation =
     stringValue(location);
 
@@ -404,9 +764,6 @@ async function fetchLiveWeather(location) {
     );
   }
 
-  /*
-   * Step 1: Find coordinates using Open-Meteo geocoding.
-   */
   const geocodingUrl = new URL(
     "https://geocoding-api.open-meteo.com/v1/search"
   );
@@ -418,7 +775,7 @@ async function fetchLiveWeather(location) {
 
   geocodingUrl.searchParams.set(
     "count",
-    "5"
+    "10"
   );
 
   geocodingUrl.searchParams.set(
@@ -431,30 +788,27 @@ async function fetchLiveWeather(location) {
     "json"
   );
 
-  const geocodingResponse = await fetch(
+  const response = await fetch(
     geocodingUrl.toString(),
     {
       method: "GET",
       headers: {
         Accept: "application/json",
       },
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(15000),
     }
   );
 
-  if (!geocodingResponse.ok) {
+  if (!response.ok) {
     throw new Error(
-      `Weather location lookup failed (HTTP ${geocodingResponse.status}).`
+      `Weather location lookup failed (HTTP ${response.status}).`
     );
   }
 
-  const geocodingData =
-    await geocodingResponse.json();
+  const data = await response.json();
 
-  const results = Array.isArray(
-    geocodingData?.results
-  )
-    ? geocodingData.results
+  const results = Array.isArray(data?.results)
+    ? data.results
     : [];
 
   if (results.length === 0) {
@@ -463,9 +817,6 @@ async function fetchLiveWeather(location) {
     );
   }
 
-  /*
-   * Prefer a result in India when multiple matches exist.
-   */
   const place =
     results.find(
       (item) =>
@@ -485,151 +836,426 @@ async function fetchLiveWeather(location) {
     );
   }
 
-  /*
-   * Step 2: Fetch current conditions for the coordinates.
-   */
-  const forecastUrl = new URL(
-    "https://api.open-meteo.com/v1/forecast"
-  );
+  return {
+    name: stringValue(place.name),
+    region: stringValue(place.admin1),
+    country: stringValue(place.country),
+    countryCode: stringValue(place.country_code),
+    latitude,
+    longitude,
+  };
+}
 
-  forecastUrl.searchParams.set(
-    "latitude",
-    String(latitude)
-  );
+// ============================================================
+// WEATHER API FETCH
+// Current, forecast and historical archive.
+// ============================================================
 
-  forecastUrl.searchParams.set(
-    "longitude",
-    String(longitude)
-  );
+async function fetchLiveWeather(
+  location,
+  request = {}
+) {
+  const normalizedRequest = {
+    mode: "current",
+    startDate: getTodayISO(),
+    endDate: getTodayISO(),
+    requestedDays: 1,
+    ...objectValue(request),
+  };
 
-  forecastUrl.searchParams.set(
-    "current",
-    [
-      "temperature_2m",
-      "relative_humidity_2m",
-      "apparent_temperature",
-      "is_day",
-      "precipitation",
-      "rain",
-      "weather_code",
-      "wind_speed_10m",
-      "wind_direction_10m",
-    ].join(",")
-  );
+  const place =
+    await findWeatherLocation(location);
 
-  forecastUrl.searchParams.set(
-    "timezone",
-    "auto"
-  );
+  const mode =
+    normalizedRequest.mode === "historical"
+      ? "historical"
+      : normalizedRequest.mode === "forecast"
+        ? "forecast"
+        : "current";
 
-  const forecastResponse = await fetch(
-    forecastUrl.toString(),
+  const latitude = place.latitude;
+  const longitude = place.longitude;
+
+  const baseParams = (url) => {
+    url.searchParams.set(
+      "latitude",
+      String(latitude)
+    );
+
+    url.searchParams.set(
+      "longitude",
+      String(longitude)
+    );
+
+    url.searchParams.set(
+      "timezone",
+      "auto"
+    );
+
+    url.searchParams.set(
+      "temperature_unit",
+      "celsius"
+    );
+
+    url.searchParams.set(
+      "wind_speed_unit",
+      "kmh"
+    );
+
+    url.searchParams.set(
+      "precipitation_unit",
+      "mm"
+    );
+
+    return url;
+  };
+
+  let endpoint;
+  let apiUrl;
+
+  if (mode === "historical") {
+    endpoint =
+      "https://archive-api.open-meteo.com/v1/archive";
+
+    apiUrl = baseParams(new URL(endpoint));
+
+    apiUrl.searchParams.set(
+      "start_date",
+      normalizedRequest.startDate
+    );
+
+    apiUrl.searchParams.set(
+      "end_date",
+      normalizedRequest.endDate
+    );
+
+    apiUrl.searchParams.set(
+      "daily",
+      [
+        "weather_code",
+        "temperature_2m_max",
+        "temperature_2m_min",
+        "precipitation_sum",
+        "wind_speed_10m_max",
+      ].join(",")
+    );
+
+    apiUrl.searchParams.set(
+      "hourly",
+      [
+        "temperature_2m",
+        "relative_humidity_2m",
+        "precipitation",
+        "weather_code",
+        "wind_speed_10m",
+      ].join(",")
+    );
+  } else {
+    endpoint =
+      "https://api.open-meteo.com/v1/forecast";
+
+    apiUrl = baseParams(new URL(endpoint));
+
+    apiUrl.searchParams.set(
+      "daily",
+      [
+        "weather_code",
+        "temperature_2m_max",
+        "temperature_2m_min",
+        "precipitation_sum",
+        "precipitation_probability_max",
+        "wind_speed_10m_max",
+        "sunrise",
+        "sunset",
+      ].join(",")
+    );
+
+    const requestedDays = Math.max(
+  1,
+  Number(normalizedRequest.requestedDays) || 1
+);
+
+const targetDay = Number(normalizedRequest.targetDay) || 0;
+
+const forecastDays = Math.min(
+  Math.max(1, requestedDays + targetDay),
+  16
+);
+
+apiUrl.searchParams.set(
+  "forecast_days",
+  String(forecastDays)
+);
+
+    apiUrl.searchParams.set(
+      "hourly",
+      [
+        "temperature_2m",
+        "relative_humidity_2m",
+        "precipitation_probability",
+        "precipitation",
+        "weather_code",
+        "wind_speed_10m",
+      ].join(",")
+    );
+
+    if (mode === "current") {
+      apiUrl.searchParams.set(
+        "current",
+        [
+          "temperature_2m",
+          "relative_humidity_2m",
+          "apparent_temperature",
+          "is_day",
+          "precipitation",
+          "rain",
+          "weather_code",
+          "wind_speed_10m",
+          "wind_direction_10m",
+        ].join(",")
+      );
+    }
+  }
+
+  const response = await fetch(
+    apiUrl.toString(),
     {
       method: "GET",
       headers: {
         Accept: "application/json",
       },
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(20000),
     }
   );
 
-  if (!forecastResponse.ok) {
+  if (!response.ok) {
+    const errorText = await response
+      .text()
+      .catch(() => "");
+
     throw new Error(
-      `Live weather service failed (HTTP ${forecastResponse.status}).`
+      `Weather service failed (HTTP ${response.status}). ${
+        errorText.slice(0, 250)
+      }`
     );
   }
 
-  const forecastData =
-    await forecastResponse.json();
+  const data = await response.json();
 
-  const current =
-    objectValue(forecastData?.current);
-
-  if (
-    current.temperature_2m === undefined ||
-    current.temperature_2m === null
-  ) {
+  if (data?.error) {
     throw new Error(
-      "The weather service did not return a current temperature."
+      stringValue(data.reason) ||
+      "The weather service returned an error."
     );
   }
 
-  return {
-    location: {
-      name: stringValue(place.name),
-      region: stringValue(place.admin1),
-      country: stringValue(place.country),
-      latitude,
-      longitude,
+  const result = {
+    mode,
+    provider: "Open-Meteo",
+    location: place,
+    timezone: stringValue(data?.timezone),
+    timezoneAbbreviation: stringValue(
+      data?.timezone_abbreviation
+    ),
+    current: null,
+    daily: objectValue(data?.daily),
+    hourly: objectValue(data?.hourly),
+    units: {
+      current: objectValue(data?.current_units),
+      daily: objectValue(data?.daily_units),
+      hourly: objectValue(data?.hourly_units),
     },
+    request: {
+  startDate: normalizedRequest.startDate,
+  endDate: normalizedRequest.endDate,
+  requestedDays: normalizedRequest.requestedDays,
+  targetDay: normalizedRequest.targetDay ?? 0,
+  description: normalizedRequest.description || mode,
+},
+  };
 
-    current: {
-      temperatureC: Number(
-        current.temperature_2m
-      ),
+  if (mode === "current") {
+    const current = objectValue(data?.current);
+
+    if (
+      current.temperature_2m === undefined ||
+      current.temperature_2m === null
+    ) {
+      throw new Error(
+        "The weather service did not return a current temperature."
+      );
+    }
+
+    result.current = {
+      temperatureC: Number(current.temperature_2m),
 
       feelsLikeC:
-        current.apparent_temperature === undefined
+        current.apparent_temperature == null
           ? null
-          : Number(
-              current.apparent_temperature
-            ),
+          : Number(current.apparent_temperature),
 
       humidity:
-        current.relative_humidity_2m === undefined
+        current.relative_humidity_2m == null
           ? null
-          : Number(
-              current.relative_humidity_2m
-            ),
+          : Number(current.relative_humidity_2m),
 
       isDay:
-        current.is_day === undefined
+        current.is_day == null
           ? null
           : Number(current.is_day) === 1,
 
       precipitationMm:
-        current.precipitation === undefined
+        current.precipitation == null
           ? null
-          : Number(
-              current.precipitation
-            ),
+          : Number(current.precipitation),
 
       rainMm:
-        current.rain === undefined
+        current.rain == null
           ? null
           : Number(current.rain),
 
       weatherCode:
-        current.weather_code === undefined
+        current.weather_code == null
           ? null
           : Number(current.weather_code),
 
       windSpeedKmh:
-        current.wind_speed_10m === undefined
+        current.wind_speed_10m == null
           ? null
-          : Number(
-              current.wind_speed_10m
-            ),
+          : Number(current.wind_speed_10m),
 
       windDirection:
-        current.wind_direction_10m === undefined
+        current.wind_direction_10m == null
           ? null
-          : Number(
-              current.wind_direction_10m
-            ),
+          : Number(current.wind_direction_10m),
 
-      time: stringValue(
-        current.time
-      ),
+      time: stringValue(current.time),
+    };
+  }
 
-      timezone: stringValue(
-        forecastData?.timezone
-      ),
-    },
-  };
+  const dailyTimes = Array.isArray(data?.daily?.time)
+    ? data.daily.time
+    : [];
+
+  if (dailyTimes.length === 0) {
+    throw new Error(
+      mode === "historical"
+        ? "Historical weather data is not available for this date or location."
+        : "The weather service returned no forecast dates."
+    );
+  }
+
+  if (
+    mode === "historical" &&
+    !dailyTimes.includes(normalizedRequest.startDate)
+  ) {
+    throw new Error(
+      `Historical weather data is unavailable for ${normalizedRequest.startDate}.`
+    );
+  }
+
+  if (
+    mode === "forecast" &&
+    normalizedRequest.targetDay === 1
+  ) {
+    const tomorrow = normalizedRequest.startDate;
+
+    if (!dailyTimes.includes(tomorrow)) {
+      throw new Error(
+        `Forecast data for ${tomorrow} is unavailable.`
+      );
+    }
+  }
+
+  return result;
 }
 
-function formatLiveWeatherReply(weather) {
+// ============================================================
+// WEATHER FORMATTING HELPERS
+// ============================================================
+
+function formatNumber(value, decimals = 1) {
+  if (
+    value === null ||
+    value === undefined ||
+    !Number.isFinite(Number(value))
+  ) {
+    return "N/A";
+  }
+
+  return Number(value).toFixed(decimals);
+}
+
+function getDailyValue(daily, key, index) {
+  const values = daily?.[key];
+
+  if (!Array.isArray(values)) {
+    return null;
+  }
+
+  const value = values[index];
+
+  if (
+    value === null ||
+    value === undefined ||
+    !Number.isFinite(Number(value))
+  ) {
+    return null;
+  }
+
+  return Number(value);
+}
+
+function getHourlyIndex(hourly, date, hour) {
+  const times = Array.isArray(hourly?.time)
+    ? hourly.time
+    : [];
+
+  const prefix =
+    `${date}T${padNumber(hour)}:`;
+
+  return times.findIndex(
+    (time) =>
+      stringValue(time).startsWith(prefix)
+  );
+}
+
+function getHourlyValue(hourly, key, index) {
+  const values = hourly?.[key];
+
+  if (
+    !Array.isArray(values) ||
+    index < 0
+  ) {
+    return null;
+  }
+
+  const value = values[index];
+
+  if (
+    value === null ||
+    value === undefined ||
+    !Number.isFinite(Number(value))
+  ) {
+    return null;
+  }
+
+  return Number(value);
+}
+
+function getWeatherPlaceName(weather) {
+  const location = objectValue(weather?.location);
+
+  return [
+    location.name,
+    location.region,
+    location.country,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+function formatCurrentWeatherReply(weather) {
   const location = weather.location;
   const current = weather.current;
 
@@ -644,18 +1270,18 @@ function formatLiveWeatherReply(weather) {
   const lines = [
     `🌦️ **${placeName} ka live weather**`,
     "",
-    `🌡️ Temperature: ${current.temperatureC}°C`,
+    `🌡️ Temperature: ${formatNumber(current.temperatureC)}°C`,
   ];
 
   if (current.feelsLikeC !== null) {
     lines.push(
-      `🤔 Feels like: ${current.feelsLikeC}°C`
+      `🤔 Feels like: ${formatNumber(current.feelsLikeC)}°C`
     );
   }
 
   if (current.humidity !== null) {
     lines.push(
-      `💧 Humidity: ${current.humidity}%`
+      `💧 Humidity: ${formatNumber(current.humidity, 0)}%`
     );
   }
 
@@ -667,13 +1293,25 @@ function formatLiveWeatherReply(weather) {
 
   if (current.windSpeedKmh !== null) {
     lines.push(
-      `💨 Wind speed: ${current.windSpeedKmh} km/h`
+      `💨 Wind speed: ${formatNumber(current.windSpeedKmh)} km/h`
+    );
+  }
+
+  if (current.windDirection !== null) {
+    lines.push(
+      `🧭 Wind direction: ${formatNumber(current.windDirection, 0)}°`
     );
   }
 
   if (current.precipitationMm !== null) {
     lines.push(
-      `🌧️ Precipitation: ${current.precipitationMm} mm`
+      `🌧️ Precipitation: ${formatNumber(current.precipitationMm)} mm`
+    );
+  }
+
+  if (current.rainMm !== null) {
+    lines.push(
+      `🌧️ Rain: ${formatNumber(current.rainMm)} mm`
     );
   }
 
@@ -694,6 +1332,310 @@ function formatLiveWeatherReply(weather) {
   );
 
   return lines.join("\n");
+}
+
+function formatDailyWeatherLine(weather, index) {
+  const daily = weather.daily || {};
+  const date = daily.time?.[index];
+
+  if (!date) {
+    return "";
+  }
+
+  const condition = getDailyValue(
+    daily,
+    "weather_code",
+    index
+  );
+
+  const maxTemp = getDailyValue(
+    daily,
+    "temperature_2m_max",
+    index
+  );
+
+  const minTemp = getDailyValue(
+    daily,
+    "temperature_2m_min",
+    index
+  );
+
+  const precipitation = getDailyValue(
+    daily,
+    "precipitation_sum",
+    index
+  );
+
+  const precipitationProbability = getDailyValue(
+    daily,
+    "precipitation_probability_max",
+    index
+  );
+
+  const windSpeed = getDailyValue(
+    daily,
+    "wind_speed_10m_max",
+    index
+  );
+
+  const lines = [
+    `**${formatDisplayDate(date)}**`,
+    `☁️ ${condition === null ? "Condition unavailable" : getWeatherDescription(condition)}`,
+    `🌡️ Max/Min: ${formatNumber(maxTemp)}°C / ${formatNumber(minTemp)}°C`,
+  ];
+
+  if (precipitationProbability !== null) {
+    lines.push(
+      `🌧️ Rain probability: ${formatNumber(precipitationProbability, 0)}%`
+    );
+  }
+
+  if (precipitation !== null) {
+    lines.push(
+      `💧 Expected precipitation: ${formatNumber(precipitation)} mm`
+    );
+  }
+
+  if (windSpeed !== null) {
+    lines.push(
+      `💨 Maximum wind: ${formatNumber(windSpeed)} km/h`
+    );
+  }
+
+  const sunrise = daily.sunrise?.[index];
+  const sunset = daily.sunset?.[index];
+
+  if (sunrise) {
+    lines.push(`🌅 Sunrise: ${sunrise}`);
+  }
+
+  if (sunset) {
+    lines.push(`🌇 Sunset: ${sunset}`);
+  }
+
+  return lines.join("\n");
+}
+
+function formatHourlyWeather(weather, date) {
+  const hourly = weather.hourly || {};
+
+  const hours = [
+    6, 9, 12, 15, 18, 21,
+  ];
+
+  const lines = [];
+
+  for (const hour of hours) {
+    const index = getHourlyIndex(
+      hourly,
+      date,
+      hour
+    );
+
+    if (index < 0) {
+      continue;
+    }
+
+    const temperature = getHourlyValue(
+      hourly,
+      "temperature_2m",
+      index
+    );
+
+    const condition = getHourlyValue(
+      hourly,
+      "weather_code",
+      index
+    );
+
+    const rainProbability = getHourlyValue(
+      hourly,
+      "precipitation_probability",
+      index
+    );
+
+    const wind = getHourlyValue(
+      hourly,
+      "wind_speed_10m",
+      index
+    );
+
+    const row = [
+      `${padNumber(hour)}:00`,
+      `${formatNumber(temperature)}°C`,
+      condition === null
+        ? ""
+        : getWeatherDescription(condition),
+    ].filter(Boolean);
+
+    if (rainProbability !== null) {
+      row.push(`Rain ${formatNumber(rainProbability, 0)}%`);
+    }
+
+    if (wind !== null) {
+      row.push(`Wind ${formatNumber(wind)} km/h`);
+    }
+
+    lines.push(`• ${row.join(" | ")}`);
+  }
+
+  return lines;
+}
+
+function formatForecastWeatherReply(weather) {
+  const placeName = getWeatherPlaceName(weather);
+  const daily = weather.daily || {};
+  const dates = Array.isArray(daily.time)
+    ? daily.time
+    : [];
+
+  const requestedDays = Math.max(
+    1,
+    Number(weather.request?.requestedDays) || dates.length
+  );
+
+  const isTomorrow =
+    weather.request?.description === "tomorrow" ||
+    weather.request?.targetDay === 1;
+
+  const reportDates = isTomorrow
+    ? dates.filter(
+        (date) =>
+          date === weather.request?.startDate
+      )
+    : dates.slice(0, requestedDays);
+
+  const lines = [
+    `🌦️ **${placeName} ka weather forecast**`,
+    "",
+  ];
+
+  if (isTomorrow) {
+    lines.push(
+      `📅 Date: ${formatDisplayDate(weather.request.startDate)}`,
+      ""
+    );
+  } else {
+    lines.push(
+      `📅 Forecast: ${reportDates.length} day(s)`,
+      ""
+    );
+  }
+
+  for (const date of reportDates) {
+    const index = dates.indexOf(date);
+
+    if (index < 0) {
+      continue;
+    }
+
+    lines.push(
+      formatDailyWeatherLine(weather, index),
+      ""
+    );
+  }
+
+  if (isTomorrow && reportDates.length > 0) {
+    const hourlyLines = formatHourlyWeather(
+      weather,
+      reportDates[0]
+    );
+
+    if (hourlyLines.length > 0) {
+      lines.push(
+        "**Hourly outlook**",
+        ...hourlyLines,
+        ""
+      );
+    }
+  }
+
+  lines.push(
+    "_Note: Forecast conditions can change. Rain probability is not a guarantee of rain._",
+    "",
+    "_Source: Open-Meteo forecast API._"
+  );
+
+  return lines.join("\n");
+}
+
+function formatHistoricalWeatherReply(weather) {
+  const placeName = getWeatherPlaceName(weather);
+  const daily = weather.daily || {};
+  const dates = Array.isArray(daily.time)
+    ? daily.time
+    : [];
+
+  const targetDate =
+    weather.request?.startDate ||
+    dates[0];
+
+  const index = dates.indexOf(targetDate);
+
+  if (index < 0) {
+    throw new Error(
+      `Historical weather data is unavailable for ${targetDate}.`
+    );
+  }
+
+  const lines = [
+    `🗓️ **${placeName} ka historical weather**`,
+    "",
+    `📅 Date: ${formatDisplayDate(targetDate)}`,
+    `☁️ Condition: ${
+      getDailyValue(daily, "weather_code", index) === null
+        ? "Unavailable"
+        : getWeatherDescription(
+            getDailyValue(daily, "weather_code", index)
+          )
+    }`,
+    `🌡️ Maximum temperature: ${formatNumber(
+      getDailyValue(daily, "temperature_2m_max", index)
+    )}°C`,
+    `🌡️ Minimum temperature: ${formatNumber(
+      getDailyValue(daily, "temperature_2m_min", index)
+    )}°C`,
+    `🌧️ Total precipitation: ${formatNumber(
+      getDailyValue(daily, "precipitation_sum", index)
+    )} mm`,
+    `💨 Maximum wind speed: ${formatNumber(
+      getDailyValue(daily, "wind_speed_10m_max", index)
+    )} km/h`,
+  ];
+
+  const hourlyLines = formatHourlyWeather(
+    weather,
+    targetDate
+  );
+
+  if (hourlyLines.length > 0) {
+    lines.push(
+      "",
+      "**Hourly historical readings**",
+      ...hourlyLines
+    );
+  }
+
+  lines.push(
+    "",
+    "_Yeh historical archive data hai, live observation nahi. Purane records ki availability location aur date par depend karti hai._",
+    "",
+    "_Source: Open-Meteo Historical Weather API._"
+  );
+
+  return lines.join("\n");
+}
+
+function formatLiveWeatherReply(weather) {
+  if (weather?.mode === "historical") {
+    return formatHistoricalWeatherReply(weather);
+  }
+
+  if (weather?.mode === "forecast") {
+    return formatForecastWeatherReply(weather);
+  }
+
+  return formatCurrentWeatherReply(weather);
 }
 
 // ============================================================
@@ -779,7 +1721,7 @@ class AgentAssistantCore {
     }
 
     // --------------------------------------------------------
-    // LIVE WEATHER
+    // WEATHER: CURRENT, FORECAST, HISTORICAL
     // Read-only information; no owner action is performed.
     // --------------------------------------------------------
 
@@ -796,18 +1738,31 @@ class AgentAssistantCore {
           route: ROUTES.CLARIFICATION,
           sessionId: resolvedSession,
           reply:
-            "Kis city ka live weather chahiye? City ka naam batao, jaise: Bhiwani ka temperature abhi kitna hai?",
+            "Kis city ka weather chahiye? City ka naam batao, jaise: Bhiwani ka aaj ka weather, kal ka forecast, agle 7 din ka forecast, ya 10 din pehle ka weather.",
           message:
             "Please provide a city or location for the weather report.",
         };
       }
 
+      const weatherRequest =
+        parseWeatherRequest(text);
+
       try {
         const weather =
-          await fetchLiveWeather(location);
+          await fetchLiveWeather(
+            location,
+            weatherRequest
+          );
 
         const reply =
           formatLiveWeatherReply(weather);
+
+        const resultType =
+          weather.mode === "historical"
+            ? "historical_weather"
+            : weather.mode === "forecast"
+              ? "weather_forecast"
+              : "live_weather";
 
         const weatherResult = {
           success: true,
@@ -817,34 +1772,38 @@ class AgentAssistantCore {
           reply,
           message: reply,
           result: {
-            type: "live_weather",
+            type: resultType,
             provider: "Open-Meteo",
             data: weather,
           },
         };
 
-        this._recordResult(
-          weatherResult
-        );
+        this._recordResult(weatherResult);
 
         return weatherResult;
       } catch (error) {
         this.stats.failures += 1;
 
         console.error(
-          "[ALEX] Live weather request failed:",
+          "[ALEX] Weather request failed:",
           error?.message || error
         );
+
+        const isHistorical =
+          weatherRequest.mode === "historical";
+
+        const failureReply = isHistorical
+          ? "ALEX historical weather data fetch nahi kar paaya. Is date ka archive data unavailable ho sakta hai, ya weather service/network mein problem ho sakti hai. Date aur city check karke dobara try karo."
+          : "ALEX weather data fetch nahi kar paaya. Network ya weather service temporarily unavailable ho sakti hai. Thodi der baad dobara try karo.";
 
         return {
           success: false,
           status: STATUS.FAILED,
           route: ROUTES.CHAT,
           sessionId: resolvedSession,
-          reply:
-            "Abhi live weather data fetch nahi ho paaya. Network ya weather service unavailable ho sakti hai. Thodi der baad dobara try karo.",
+          reply: failureReply,
           message:
-            "Live weather data could not be fetched.",
+            "Weather data could not be fetched.",
           error: getErrorMessage(error),
         };
       }

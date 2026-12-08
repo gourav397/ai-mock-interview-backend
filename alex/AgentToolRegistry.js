@@ -1154,32 +1154,31 @@ try {
     };
   }
 
+  
   // ==========================================================
   // TOOL DESCRIPTION FOR PLANNER
   // ==========================================================
 
-  getPlannerTools(
-    options = {}
-  ) {
-    return this.list(
-      options
-    ).map(
-      (tool) => ({
-        name:
-          tool.name,
+  getPlannerTools(options = {}) {
+    const readOnly = options.readOnly === true;
 
-        category:
-          tool.category,
+    return this.list(options)
+      .filter((tool) => {
+        if (readOnly) {
+          return tool.risk === "read";
+        }
 
-        risk:
-          tool.risk,
-
-        description:
-          tool.description,
+        return true;
       })
-    );
+ 
+      .map((tool) => ({
+        name: tool.name,
+        category: tool.category,
+        risk: tool.risk,
+        description: tool.description,
+      }));
   }
-}
+} // AgentToolRegistry class yahan close hogi
 
 // ============================================================
 // SINGLETON

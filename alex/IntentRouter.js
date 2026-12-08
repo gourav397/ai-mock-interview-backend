@@ -122,6 +122,35 @@ class IntentRouter {
   _deterministic(text, context = {}) {
     const lower = text.toLowerCase().trim();
 
+    
+    // --------------------------------------------------------
+    // READ-ONLY HEALTH CHECK — HIGH PRIORITY
+    // Must run before any AI-based intent classification.
+    // --------------------------------------------------------
+
+    const asksForHealthCheck =
+      /\bhealth checks?\b/i.test(lower) ||
+      /\bsystem health\b/i.test(lower) ||
+      /\bhealth status\b/i.test(lower) ||
+      /\bcomponent status\b/i.test(lower) ||
+      /\bstatus report\b/i.test(lower) ||
+      /\bhealth report\b/i.test(lower) ||
+      /\brun available health\b/i.test(lower);
+
+    if (asksForHealthCheck) {
+      return this._result(
+        "HEALTH_CHECK",
+        text,
+        text,
+        context,
+        {
+          needs_confirmation: false,
+          source: "intent-router-readonly-health-check",
+        }
+      );
+    }
+
+
     // --------------------------------------------------------
     // GREETING
     // --------------------------------------------------------

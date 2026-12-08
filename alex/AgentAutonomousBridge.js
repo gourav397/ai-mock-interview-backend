@@ -612,19 +612,17 @@ ${truncate(
 
     try {
       const response =
-        await this.gemini.call({
-          systemPrompt,
+  await this.gemini.call({
+    systemPrompt,
+    userPrompt,
+    responseMimeType: "application/json",
+  });
 
-          userPrompt,
+console.log("🔥 PLANNER GEMINI FULL RESPONSE:", JSON.stringify(response, null, 2));
+console.log("🔥 PLANNER RESPONSE OK:", response?.ok);
+console.log("🔥 PLANNER RESPONSE TEXT:", response?.text);
 
-          responseMimeType:
-            "application/json",
-        });
-
-      if (
-        !response?.ok ||
-        !response?.text
-      ) {
+if (!response?.ok || !response?.text) {
         return {
           success: false,
 
@@ -647,6 +645,9 @@ ${truncate(
           parsed,
           this.registry
         );
+
+        console.log("🔥 RAW PLANNER RESPONSE:", response.text);
+console.log("🔥 PARSED PLANNER RESPONSE:", JSON.stringify(parsed, null, 2));
 
       if (
         !plan.feasible
