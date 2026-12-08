@@ -62,31 +62,89 @@ router.get("/overview", async (req, res) => {
   }
 });
 
-// GET /api/question-banks/get?category=SSC&difficulty=Easy&count=50
+
+// GET /api/question-banks/get?category=Haryana%20GK&difficulty=Easy&topic=Bhiwani&count=50
 router.get("/get", async (req, res) => {
   try {
-    const { category, difficulty = "Medium", count = 50 } = req.query;
-    if (!category) return res.status(400).json({ message: "category required", questions: [] });
+    const {
+      category,
+      difficulty = "Medium",
+      topic = "All Haryana GK",
+      count = 50,
+    } = req.query;
 
-    const bank = await QuestionBank.findOne({ category, difficulty }).lean();
-
-    if (!bank || !bank.questions?.length) {
-      return res.status(404).json({
-        message: `${category} (${difficulty}) में अभी क्यू (Q) नहीं हैं — रात 3 बजे क्रोन जोड़ता है, या मैन्युअल रिफ्रेश चलाओ`,
+    if (!category) {
+      return res.status(400).json({
+        message: "category required",
         questions: [],
+        total: 0,
+      });
+    }
+    console.log("TOPIC FILTER TEST:", {
+  category,
+  difficulty,
+  topic,
+});
+
+    const bank = await QuestionBank.findOne({
+      category,
+      difficulty,
+    }).lean();
+
+    if (!bank || !Array.isArray(bank.questions)) {
+      return res.status(404).json({
+        message: `${category} (${difficulty}) mein questions nahi mile`,
+        questions: [],
+        total: 0,
       });
     }
 
-    const qs = [...bank.questions];
+    let qs = [...bank.questions];
+
+    // Haryana GK: exact topic filtering
+    if (
+      String(category).trim().toLowerCase() === "haryana gk" &&
+      String(topic).trim().toLowerCase() !== "all haryana gk"
+    ) {
+      qs = qs.filter(
+        (q) =>
+          String(q.topic || "").trim().toLowerCase() ===
+          String(topic).trim().toLowerCase()
+      );
+    }
+
+    // Doosre topic ke questions kabhi mix nahi honge
+    if (qs.length === 0) {
+      return res.status(200).json({
+        message: `Selected topic "${topic}" mein questions available nahi hain`,
+        questions: [],
+        total: 0,
+      });
+    }
+
+    // Randomize filtered questions
     for (let i = qs.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [qs[i], qs[j]] = [qs[j], qs[i]];
     }
 
-    res.json({ questions: qs.slice(0, Number(count) || 50), total: bank.questions.length });
+    const requestedCount = Math.max(1, Number(count) || 50);
+
+    return res.json({
+      questions: qs.slice(0, requestedCount),
+      total: qs.length,
+    });
+
   } catch (err) {
-    res.status(500).json({ message: err.message, questions: [] });
+    console.error("Question bank get error:", err);
+
+    return res.status(500).json({
+      message: err.message,
+      questions: [],
+      total: 0,
+    });
   }
 });
+
 
 module.exports = router;
