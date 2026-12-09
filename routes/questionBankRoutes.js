@@ -105,8 +105,6 @@ router.get("/overview", async (req, res) => {
 });
 
 // GET /api/question-banks/get
-// Exact category + difficulty + topic filtering.
-// No fallback to another topic or difficulty.
 router.get("/get", async (req, res) => {
   try {
     const category = String(req.query.category || "").trim();
@@ -136,15 +134,6 @@ router.get("/get", async (req, res) => {
       });
     }
 
-    if (!topic) {
-      return res.status(400).json({
-        success: false,
-        message: "Topic is required.",
-        questions: [],
-        total: 0,
-      });
-    }
-
     const bank = await QuestionBank.findOne({
       category,
       difficulty,
@@ -163,41 +152,39 @@ router.get("/get", async (req, res) => {
 
     const normalizedSelectedTopic = normalizeTopic(topic);
 
-    // "All Subject" options are allowed to return the entire
-    // selected category/difficulty bank.
     const isAllTopic =
       normalizedSelectedTopic === "all" ||
       normalizedSelectedTopic.startsWith("all ");
 
-    let matchingQuestions;
+    const matchingQuestions = bank.questions.filter((q) => {
+      if (
+        !q ||
+        typeof q.question !== "string" ||
+        !q.question.trim() ||
+        !q.correctAnswer ||
+        !Array.isArray(q.options)
+      ) {
+        return false;
+      }
 
-    if (isAllTopic) {
-      matchingQuestions = bank.questions.filter(q =>
-        q &&
-        typeof q.question === "string" &&
-        q.question.trim()
-      );
-    } else {
-      matchingQuestions = bank.questions.filter(q => {
-        if (!q || typeof q.question !== "string") return false;
+      // Topic selected: exact topic filtering (Group D)
+      if (topic) {
+        if (isAllTopic) return true;
 
         return normalizeTopic(q.topic) === normalizedSelectedTopic;
-      });
-    }
+      }
 
-    console.log("QUESTION BANK EXACT FILTER", {
-      category,
-      difficulty,
-      selectedTopic: topic,
-      isAllTopic,
-      matchedQuestions: matchingQuestions.length,
-      matchedTopics: [
-        ...new Set(matchingQuestions.map(q => q.topic || "NO_TOPIC")),
-      ],
+      // No topic: all existing questions (other categories)
+      return true;
     });
 
-    // Never return questions from another topic when the
-    // selected topic has no matching questions.
+    console.log("QUESTION BANK FILTER", {
+      category,
+      difficulty,
+      selectedTopic: topic || "ALL QUESTIONS",
+      matchedQuestions: matchingQuestions.length,
+    });
+
     if (matchingQuestions.length === 0) {
       return res.status(200).json({
         success: true,
@@ -206,7 +193,6 @@ router.get("/get", async (req, res) => {
         topic,
         questions: [],
         total: 0,
-        message: "No questions available for this exact topic.",
       });
     }
 
