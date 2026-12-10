@@ -48,7 +48,7 @@ const connectDB = require("./config/db");
 const bulkUploader = require("./utils/bulkUploader");
 const classExamRoutes = require("./routes/classExam");
 const pptRoutes = require("./routes/ppt");
-
+const forgotPasswordRoutes = require("./routes/forgotPasswordRoutes");
 
 // Existing routes
 const authRoutes = require("./routes/auth");
@@ -142,7 +142,7 @@ console.log("=================================");
 // =======================
 // ROUTES — Order matters!
 // =======================
-
+app.use("/api/auth", forgotPasswordRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/questions", questionRoutes);
 app.use("/api/interview", interviewRoutes);
