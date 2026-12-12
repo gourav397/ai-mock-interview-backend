@@ -503,20 +503,51 @@ function qKey(question) {
 }
 
 function normalizeGeneratedArray(rawArray, seen = new Set()) {
-  if (!Array.isArray(rawArray)) return [];
+  if (!Array.isArray(rawArray)) {
+    console.warn("[AI-GENERATOR] Response is not an array");
+    return [];
+  }
 
   const result = [];
+  const rejected = {
+    invalidStructure: 0,
+    bilingualFailed: 0,
+    duplicate: 0,
+  };
 
   for (const raw of rawArray) {
     const question = normalizeQuestion(raw);
-    if (!question || !isBilingualQuestion(question)) continue;
+
+    if (!question) {
+      rejected.invalidStructure++;
+      continue;
+    }
+
+    if (!isBilingualQuestion(question)) {
+      rejected.bilingualFailed++;
+      console.log(
+        "[AI-GENERATOR] Bilingual validation failed:",
+        question.question
+      );
+      continue;
+    }
 
     const key = qKey(question);
-    if (!key || seen.has(key)) continue;
+
+    if (!key || seen.has(key)) {
+      rejected.duplicate++;
+      continue;
+    }
 
     seen.add(key);
     result.push(question);
   }
+
+  console.log("[AI-GENERATOR] Validation report:", {
+    received: rawArray.length,
+    accepted: result.length,
+    rejected,
+  });
 
   return result;
 }
