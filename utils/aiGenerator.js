@@ -476,24 +476,54 @@ function shuffleArray(items) {
 
   return result;
 }
-
 function isBilingualQuestion(question) {
   if (!question?.question) return false;
-  if (!hasHindi(question.question) || !hasEnglish(question.question)) return false;
 
+  // Question must contain both English and Hindi.
+  if (
+    !hasHindi(question.question) ||
+    !hasEnglish(question.question)
+  ) {
+    return false;
+  }
+
+  // Exactly four options are mandatory.
   if (!Array.isArray(question.options) || question.options.length !== 4) {
     return false;
   }
 
-  if (!question.options.some((option) => option.text === question.correctAnswer)) {
+  // Every option must contain meaningful text.
+  if (
+    question.options.some(
+      (option) =>
+        !option ||
+        typeof option.text !== "string" ||
+        !option.text.trim()
+    )
+  ) {
     return false;
   }
 
-  return question.options.filter(
-    (option) => hasHindi(option.text) && hasEnglish(option.text)
-  ).length >= 2;
-}
+  // All four options must be distinct.
+  const normalizedOptions = question.options.map((option) =>
+    option.text.trim().toLowerCase()
+  );
 
+  if (new Set(normalizedOptions).size !== 4) {
+    return false;
+  }
+
+  // Correct answer must match one of the four options.
+  if (
+    !question.options.some(
+      (option) => option.text === question.correctAnswer
+    )
+  ) {
+    return false;
+  }
+
+  return true;
+}
 function qKey(question) {
   return String(question?.question || "")
     .split(" / ")[0]
