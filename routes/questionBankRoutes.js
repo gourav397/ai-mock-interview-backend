@@ -7,14 +7,28 @@ const { keyManager } = require("../config/geminiKeys");
 
 const VALID_DIFFICULTIES = ["Easy", "Medium", "Hard"];
 
+// ============================================================
+// TOPIC NORMALIZATION
+// Coding Decoding = Coding and Decoding = Coding-Decoding
+// ============================================================
+
 function normalizeTopic(value) {
-  return String(value || "")
+  const topic = String(value || "")
     .normalize("NFKC")
     .replace(/<[^>]*>/g, " ")
     .replace(/&nbsp;/gi, " ")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
     .replace(/\s+/g, " ")
-    .trim()
-    .toLocaleLowerCase("en");
+    .trim();
+
+  const aliases = {
+    "coding and decoding": "coding decoding",
+    "coding decoding": "coding decoding",
+  };
+
+  return aliases[topic] || topic;
 }
 
 function shuffle(array) {
@@ -28,7 +42,10 @@ function shuffle(array) {
   return result;
 }
 
+// ============================================================
 // GET /api/question-banks/status
+// ============================================================
+
 router.get("/status", async (req, res) => {
   try {
     const banks = await QuestionBank.find(
@@ -36,7 +53,12 @@ router.get("/status", async (req, res) => {
       "category difficulty questions updatedAt"
     ).lean();
 
-    const perDifficulty = { Easy: 0, Medium: 0, Hard: 0 };
+    const perDifficulty = {
+      Easy: 0,
+      Medium: 0,
+      Hard: 0,
+    };
+
     const categoryMap = new Map();
     let totalQuestions = 0;
 
@@ -54,7 +76,11 @@ router.get("/status", async (req, res) => {
       if (!categoryMap.has(bank.category)) {
         categoryMap.set(bank.category, {
           category: bank.category,
-          counts: { Easy: 0, Medium: 0, Hard: 0 },
+          counts: {
+            Easy: 0,
+            Medium: 0,
+            Hard: 0,
+          },
           total: 0,
         });
       }
@@ -77,11 +103,16 @@ router.get("/status", async (req, res) => {
     });
   } catch (err) {
     console.error("Question bank status error:", err);
-    return res.status(500).json({ message: err.message });
+    return res.status(500).json({
+      message: err.message,
+    });
   }
 });
 
+// ============================================================
 // GET /api/question-banks/overview
+// ============================================================
+
 router.get("/overview", async (req, res) => {
   try {
     const banks = await QuestionBank.find(
@@ -90,7 +121,7 @@ router.get("/overview", async (req, res) => {
     ).lean();
 
     return res.json(
-      banks.map(bank => ({
+      banks.map((bank) => ({
         category: bank.category,
         difficulty: bank.difficulty,
         count: Array.isArray(bank.questions)
@@ -100,18 +131,27 @@ router.get("/overview", async (req, res) => {
     );
   } catch (err) {
     console.error("Question bank overview error:", err);
-    return res.status(500).json({ message: err.message });
+    return res.status(500).json({
+      message: err.message,
+    });
   }
 });
 
+// ============================================================
 // GET /api/question-banks/get
+// ============================================================
+
 router.get("/get", async (req, res) => {
   try {
     const category = String(req.query.category || "").trim();
-    const difficulty = String(req.query.difficulty || "Medium").trim();
+    const difficulty = String(
+      req.query.difficulty || "Medium"
+    ).trim();
+
     const topic = String(req.query.topic || "").trim();
 
     const countValue = Number.parseInt(req.query.count, 10);
+
     const requestedCount = Number.isFinite(countValue)
       ? Math.max(1, Math.min(countValue, 150))
       : 50;
@@ -134,10 +174,26 @@ router.get("/get", async (req, res) => {
       });
     }
 
+    // Fetch exact category and difficulty bank
     const bank = await QuestionBank.findOne({
       category,
       difficulty,
     }).lean();
+
+    // Production database diagnostic
+    console.log("QUESTION BANK DIAGNOSTIC", {
+      category,
+      difficulty,
+      bankFound: !!bank,
+      totalQuestions: bank?.questions?.length || 0,
+      savedTopics: [
+        ...new Set(
+          (bank?.questions || [])
+            .map((q) => q?.topic)
+            .filter(Boolean)
+        ),
+      ],
+    });
 
     if (!bank || !Array.isArray(bank.questions)) {
       return res.status(200).json({
@@ -162,19 +218,22 @@ router.get("/get", async (req, res) => {
         typeof q.question !== "string" ||
         !q.question.trim() ||
         !q.correctAnswer ||
-        !Array.isArray(q.options)
+        !Array.isArray(q.options) ||
+        q.options.length !== 4
       ) {
         return false;
       }
 
-      // Topic selected: exact topic filtering (Group D)
+      // Exact normalized topic matching
       if (topic) {
         if (isAllTopic) return true;
 
-        return normalizeTopic(q.topic) === normalizedSelectedTopic;
+        return (
+          normalizeTopic(q.topic) === normalizedSelectedTopic
+        );
       }
 
-      // No topic: all existing questions (other categories)
+      // No topic selected: all valid questions
       return true;
     });
 
@@ -182,6 +241,7 @@ router.get("/get", async (req, res) => {
       category,
       difficulty,
       selectedTopic: topic || "ALL QUESTIONS",
+      normalizedSelectedTopic,
       matchedQuestions: matchingQuestions.length,
     });
 
