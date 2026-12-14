@@ -64,6 +64,7 @@ const practiceRoutes = require("./routes/practice");
 const resumeRoutes = require("./routes/resume");
 const adminRoutes = require("./routes/admin");
 const questionBankRoutes = require("./routes/questionBankRoutes");
+const subscriptionRoutes = require("./routes/subscription");
 
 const { ownerAuth } = require("./middleware/ownerAuth");
 
@@ -157,6 +158,7 @@ app.use("/api/gamification", gamificationRoutes);
 app.use("/api/interview-session", interviewSessionRoutes);
 app.use("/api/practice", practiceRoutes);
 app.use("/api/resume", resumeRoutes);
+app.use("/api/subscription", subscriptionRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/image-editor", imageEditorRoutes);
 app.use("/api/question-banks", questionBankRoutes);
