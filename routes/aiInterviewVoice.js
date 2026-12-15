@@ -1,16 +1,16 @@
-const express = require("express");
+﻿const express = require("express");
 const router = express.Router();
 
 const { userAuth } = require("../middleware/userAuth");
-
+const { premiumAuth } = require("../middleware/premiumAuth");
 let contextManager;
 
 try {
   contextManager = require("../utils/interviewContextManager");
-  console.log("✅ Voice interview contextManager loaded");
+  console.log("âœ… Voice interview contextManager loaded");
 } catch (err) {
   console.error(
-    "❌ Voice interview contextManager load FAILED:",
+    "âŒ Voice interview contextManager load FAILED:",
     err.message
   );
   contextManager = null;
@@ -59,7 +59,7 @@ function sleep(ms) {
 // GEMINI REQUEST
 // ============================================================
 
-async function callGemini(prompt, timeoutMs = 25000) {
+async function callGemini(prompt, timeoutMs = 15000) {
   if (!API_KEYS.length) {
     throw new Error("GEMINI_API_KEYS missing");
   }
@@ -74,7 +74,7 @@ async function callGemini(prompt, timeoutMs = 25000) {
 
   let lastError;
 
-  for (let round = 1; round <= 5; round++) {
+  for (let round = 1; round <= 2; round++) {
     const now = Date.now();
     let selected = -1;
 
@@ -94,10 +94,10 @@ async function callGemini(prompt, timeoutMs = 25000) {
       const earliestCooldown = Math.min(...keyCooldown);
       const waitMs = Math.max(
         500,
-        Math.min(earliestCooldown - now, 5000)
+        Math.min(earliestCooldown - now, 1000)
       );
 
-      if (round < 5) {
+      if (round < 2) {
         await sleep(waitMs);
         continue;
       }
@@ -165,8 +165,8 @@ async function callGemini(prompt, timeoutMs = 25000) {
 
         lastError = new Error("Gemini rate limit reached");
 
-        if (round < 5) {
-          await sleep(1000);
+        if (round < 2) {
+          await sleep(250);
           continue;
         }
 
@@ -182,7 +182,7 @@ async function callGemini(prompt, timeoutMs = 25000) {
           `Gemini rejected a configured API key (HTTP ${response.status})`
         );
 
-        if (round < 5 && API_KEYS.length > 1) {
+        if (round < 2 && API_KEYS.length > 1) {
           continue;
         }
 
@@ -194,8 +194,8 @@ async function callGemini(prompt, timeoutMs = 25000) {
           `Gemini server error: HTTP ${response.status}`
         );
 
-        if (round < 5) {
-          await sleep(1000);
+        if (round < 2) {
+          await sleep(250);
           continue;
         }
 
@@ -213,8 +213,8 @@ async function callGemini(prompt, timeoutMs = 25000) {
         keyCooldown[selected] = Date.now() + 5000;
       }
 
-      if (round < 5) {
-        await sleep(1000);
+      if (round < 2) {
+        await sleep(250);
         continue;
       }
     } finally {
@@ -287,9 +287,9 @@ function getFallback(userMsg, role, tech) {
 
   if (lang === "hindi") {
     const messages = [
-      `बहुत अच्छा! चलिए ${topic} से जुड़ा एक और सवाल करते हैं। इसमें आपकी सबसे बड़ी ताकत क्या है?`,
-      `शानदार! आपको ${topic} में सबसे ज्यादा क्या पसंद है?`,
-      `बहुत बढ़िया! ${topic} में सफलता के लिए सबसे जरूरी कौशल क्या है?`,
+      `à¤¬à¤¹à¥à¤¤ à¤…à¤šà¥à¤›à¤¾! à¤šà¤²à¤¿à¤ ${topic} à¤¸à¥‡ à¤œà¥à¤¡à¤¼à¤¾ à¤à¤• à¤”à¤° à¤¸à¤µà¤¾à¤² à¤•à¤°à¤¤à¥‡ à¤¹à¥ˆà¤‚à¥¤ à¤‡à¤¸à¤®à¥‡à¤‚ à¤†à¤ªà¤•à¥€ à¤¸à¤¬à¤¸à¥‡ à¤¬à¤¡à¤¼à¥€ à¤¤à¤¾à¤•à¤¤ à¤•à¥à¤¯à¤¾ à¤¹à¥ˆ?`,
+      `à¤¶à¤¾à¤¨à¤¦à¤¾à¤°! à¤†à¤ªà¤•à¥‹ ${topic} à¤®à¥‡à¤‚ à¤¸à¤¬à¤¸à¥‡ à¤œà¥à¤¯à¤¾à¤¦à¤¾ à¤•à¥à¤¯à¤¾ à¤ªà¤¸à¤‚à¤¦ à¤¹à¥ˆ?`,
+      `à¤¬à¤¹à¥à¤¤ à¤¬à¤¢à¤¼à¤¿à¤¯à¤¾! ${topic} à¤®à¥‡à¤‚ à¤¸à¤«à¤²à¤¤à¤¾ à¤•à¥‡ à¤²à¤¿à¤ à¤¸à¤¬à¤¸à¥‡ à¤œà¤°à¥‚à¤°à¥€ à¤•à¥Œà¤¶à¤² à¤•à¥à¤¯à¤¾ à¤¹à¥ˆ?`,
     ];
 
     return messages[Math.floor(Math.random() * messages.length)];
@@ -388,7 +388,7 @@ router.get("/voice/test", (req, res) => {
 // START VOICE INTERVIEW
 // ============================================================
 
-router.post("/voice/start", userAuth, async (req, res) => {
+router.post("/voice/start", userAuth, premiumAuth, async (req, res) => {
   try {
     const userId = getAuthenticatedUserId(req);
 
@@ -509,7 +509,7 @@ Respond in English. Match the candidate's language after they speak.`;
 // VOICE CHAT
 // ============================================================
 
-router.post("/voice/chat", userAuth, async (req, res) => {
+router.post("/voice/chat", userAuth, premiumAuth, async (req, res) => {
   try {
     const userId = getAuthenticatedUserId(req);
 
@@ -599,8 +599,8 @@ router.post("/voice/chat", userAuth, async (req, res) => {
 
       if (lang === "hindi") {
         feedbackText =
-          `बहुत बढ़िया! आपने ${feedback.totalQuestions} सवालों के जवाब दिए। ` +
-          `आपकी परफॉर्मेंस: ${feedback.overall}। अभ्यास करते रहिए! शुभकामनाएँ!`;
+          `à¤¬à¤¹à¥à¤¤ à¤¬à¤¢à¤¼à¤¿à¤¯à¤¾! à¤†à¤ªà¤¨à¥‡ ${feedback.totalQuestions} à¤¸à¤µà¤¾à¤²à¥‹à¤‚ à¤•à¥‡ à¤œà¤µà¤¾à¤¬ à¤¦à¤¿à¤à¥¤ ` +
+          `à¤†à¤ªà¤•à¥€ à¤ªà¤°à¤«à¥‰à¤°à¥à¤®à¥‡à¤‚à¤¸: ${feedback.overall}à¥¤ à¤…à¤­à¥à¤¯à¤¾à¤¸ à¤•à¤°à¤¤à¥‡ à¤°à¤¹à¤¿à¤! à¤¶à¥à¤­à¤•à¤¾à¤®à¤¨à¤¾à¤à¤!`;
       } else if (lang === "hinglish") {
         feedbackText =
           `Bahut badhiya! Aapne ${feedback.totalQuestions} sawaalon ke jawab diye. ` +
@@ -693,7 +693,7 @@ Write only Alex's next response. No markdown or additional commentary.`;
     let responseText;
 
     try {
-      responseText = await callGemini(prompt, 25000);
+      responseText = await callGemini(prompt, 15000);
     } catch (err) {
       console.error("[VOICE CHAT] Gemini fallback:", err.message);
 
@@ -744,6 +744,7 @@ Write only Alex's next response. No markdown or additional commentary.`;
 router.get(
   "/voice/session/:sessionId",
   userAuth,
+  premiumAuth,
   async (req, res) => {
     try {
       const userId = getAuthenticatedUserId(req);
@@ -801,7 +802,7 @@ router.get(
 // END INTERVIEW
 // ============================================================
 
-router.post("/voice/end", userAuth, async (req, res) => {
+router.post("/voice/end", userAuth, premiumAuth, async (req, res) => {
   try {
     const userId = getAuthenticatedUserId(req);
 
