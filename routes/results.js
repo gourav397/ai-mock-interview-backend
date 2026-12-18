@@ -1,109 +1,88 @@
-const express = require("express");
 
+"use strict";
+
+const express = require("express");
+const mongoose = require("mongoose");
 const Result = require("../models/Result");
 
 const router = express.Router();
 
+// Save test result
+router.post("/", async (req, res) => {
+  try {
+    const result = new Result(req.body);
+    await result.save();
 
+    return res.status(201).json({
+      message: "Result saved",
+      result,
+    });
+  } catch (error) {
+    console.error("Result save error:", error);
 
-router.post("/", async(req,res)=>{
-
-console.log("RESULT DATA RECEIVED =", req.body);    
-
-
-try{
-
-
-const result = new Result(req.body);
-
-
-await result.save();
-
-
-
-res.json({
-
-message:"Result saved",
-
-result
-
+    return res.status(500).json({
+      message: error.message,
+    });
+  }
 });
 
-
-}
-catch(error){
-
-
-res.status(500).json({
-
-message:error.message
-
-});
-
-
-}
-
-
-});
-
-
+// Get complete result details
 router.get("/detail/:id", async (req, res) => {
-    try {
-        const result = await Result.findById(req.params.id);
+  try {
+    const { id } = req.params;
 
-        if (!result) {
-            return res.status(404).json({
-                message: "Result not found"
-            });
-        }
-
-        res.json(result);
-
-    } catch (error) {
-        res.status(500).json({
-            message: error.message
-        });
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        message: "Invalid result ID",
+      });
     }
+
+    const result = await Result.findById(id).lean();
+
+    if (!result) {
+      return res.status(404).json({
+        message: "Result not found",
+      });
+    }
+
+    return res.json(result);
+  } catch (error) {
+    console.error("Result detail error:", error);
+
+    return res.status(500).json({
+      message: "Unable to fetch result",
+    });
+  }
 });
 
+// Get all results for a user
+router.get("/:userId", async (req, res) => {
+  try {
+    const { userId } = req.params;
 
-router.get("/:userId", async(req,res)=>{
+    if (!mongoose.Types.ObjectId.isValid(userId)) {
+      return res.status(400).json({
+        message: "Invalid user ID",
+      });
+    }
 
-
-try{
-
-
-const results = await Result.find({
-
-user:req.params.userId
-
+    const results = await Result.find({
+  user: userId,
 })
-.sort({
-createdAt:-1
+  .select(
+    "_id user category difficulty totalQuestions score percentage correctQuestions wrongQuestions skippedQuestions performance createdAt"
+  )
+  .sort({ createdAt: -1 })
+  .lean();
+
+    return res.json(results);
+  } catch (error) {
+    console.error("Results fetch error:", error);
+
+    return res.status(500).json({
+      message: "Unable to fetch results",
+    });
+  }
 });
 
-
-
-res.json(results);
-
-
-
-}
-catch(error){
-
-
-res.status(500).json({
-
-message:error.message
-
-});
-
-
-}
-
-
-});
-
-
-
-module.exports=router;
+module.exports = router;
