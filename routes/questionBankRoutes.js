@@ -1,6 +1,10 @@
 
 const express = require("express");
 const router = express.Router();
+const { userAuth } = require("../middleware/userAuth");
+const { premiumAuth } = require("../middleware/premiumAuth");
+
+router.use(userAuth, premiumAuth);
 
 const QuestionBank = require("../models/QuestionBank");
 const { keyManager } = require("../config/geminiKeys");
@@ -115,28 +119,30 @@ router.get("/status", async (req, res) => {
 
 router.get("/overview", async (req, res) => {
   try {
-    const banks = await QuestionBank.find(
-      {},
-      "category difficulty questions"
-    ).lean();
+    const banks = await QuestionBank.aggregate([
+      {
+        $project: {
+          _id: 0,
+          category: 1,
+          difficulty: 1,
+          count: {
+            $size: {
+              $ifNull: ["$questions", []],
+            },
+          },
+        },
+      },
+    ]);
 
-    return res.json(
-      banks.map((bank) => ({
-        category: bank.category,
-        difficulty: bank.difficulty,
-        count: Array.isArray(bank.questions)
-          ? bank.questions.length
-          : 0,
-      }))
-    );
+    return res.json(banks);
   } catch (err) {
     console.error("Question bank overview error:", err);
+
     return res.status(500).json({
       message: err.message,
     });
   }
 });
-
 // ============================================================
 // GET /api/question-banks/get
 // ============================================================
