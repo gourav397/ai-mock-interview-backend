@@ -3,6 +3,33 @@ const express = require("express");
 const router = express.Router();
 const { userAuth } = require("../middleware/userAuth");
 const { premiumAuth } = require("../middleware/premiumAuth");
+// Read-only question counts: login required, Premium not required
+router.get("/overview", userAuth, async (req, res) => {
+  try {
+    const banks = await QuestionBank.aggregate([
+      {
+        $project: {
+          _id: 0,
+          category: 1,
+          difficulty: 1,
+          count: {
+            $size: {
+              $ifNull: ["$questions", []],
+            },
+          },
+        },
+      },
+    ]);
+
+    return res.json(banks);
+  } catch (err) {
+    console.error("Question bank overview error:", err);
+
+    return res.status(500).json({
+      message: err.message,
+    });
+  }
+});
 
 router.use(userAuth, premiumAuth);
 
@@ -113,36 +140,6 @@ router.get("/status", async (req, res) => {
   }
 });
 
-// ============================================================
-// GET /api/question-banks/overview
-// ============================================================
-
-router.get("/overview", async (req, res) => {
-  try {
-    const banks = await QuestionBank.aggregate([
-      {
-        $project: {
-          _id: 0,
-          category: 1,
-          difficulty: 1,
-          count: {
-            $size: {
-              $ifNull: ["$questions", []],
-            },
-          },
-        },
-      },
-    ]);
-
-    return res.json(banks);
-  } catch (err) {
-    console.error("Question bank overview error:", err);
-
-    return res.status(500).json({
-      message: err.message,
-    });
-  }
-});
 // ============================================================
 // GET /api/question-banks/get
 // ============================================================
