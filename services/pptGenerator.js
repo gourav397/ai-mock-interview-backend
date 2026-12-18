@@ -13,8 +13,7 @@ const crypto = require("crypto");
 const PptxGenJS = require("pptxgenjs");
 const JSZip = require("jszip");
 
-const { geminiGenerate, extractJSON } = require("../config/geminiClient");
-const { keyManager } = require("../config/geminiKeys");
+const { getAlexGeminiClient } = require("../config/geminiClient");
 const { getTheme, THEMES, GRID } = require("./pptThemes");
 
 const PPT_DIR = path.join(__dirname, "..", "uploads", "ppt");
@@ -92,17 +91,53 @@ function repairTruncatedJson(text) {
 
 function parseAIJson(text) {
   if (!text) return null;
+
+  let raw = String(text).trim();
+
+  // Remove Markdown JSON fences.
+  raw = raw
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
   try {
-    const value = extractJSON(text);
-    if (value && typeof value === "object") return value;
+    const parsed = JSON.parse(raw);
+
+    if (parsed && typeof parsed === "object") {
+      return parsed;
+    }
   } catch {}
-  const raw = String(text);
+
   const start = raw.indexOf("{");
-  if (start < 0) return null;
-  const value = raw.slice(start);
-  try { return JSON.parse(value); } catch {}
-  const repaired = repairTruncatedJson(value);
-  try { return repaired ? JSON.parse(repaired) : null; } catch { return null; }
+  const end = raw.lastIndexOf("}");
+
+  if (start < 0 || end <= start) {
+    return null;
+  }
+
+  const extracted = raw.slice(start, end + 1);
+
+  try {
+    const parsed = JSON.parse(extracted);
+
+    if (parsed && typeof parsed === "object") {
+      return parsed;
+    }
+  } catch {}
+
+  const repaired = repairTruncatedJson(extracted);
+
+  if (repaired) {
+    try {
+      const parsed = JSON.parse(repaired);
+
+      if (parsed && typeof parsed === "object") {
+        return parsed;
+      }
+    } catch {}
+  }
+
+  return null;
 }
 
 function cleanText(value, max = BULLET_MAX_LEN) {
@@ -368,15 +403,78 @@ function fallbackSlide(no, total, cfg, title) {
 }
 
 async function callAIChunk(cfg, startNo, count, mainTitle, chunkNo, totalChunks) {
-  if (keyManager && typeof keyManager.isQuotaExhausted === "function" && keyManager.isQuotaExhausted()) return null;
   try {
-    const text = await geminiGenerate(buildChunkPrompt(cfg, chunkNo, totalChunks, startNo, count, mainTitle), 60000);
-    const parsed = parseAIJson(text);
-    if (!parsed || !Array.isArray(parsed.slides)) return null;
-    const slides = parsed.slides.map((s, i) => normalizeSlide(s, startNo + i, cfg)).filter(Boolean);
-    return { title: shorten(parsed.title || "", 120), subtitle: shorten(parsed.subtitle || "", 180), slides };
+    const client = getAlexGeminiClient();
+
+    if (!client || !client.isAvailable()) {
+      console.error("[PPT] ALEX Gemini client unavailable");
+      return null;
+    }
+
+    const prompt = buildChunkPrompt(
+      cfg,
+      chunkNo,
+      totalChunks,
+      startNo,
+      count,
+      mainTitle
+    );
+
+    const response = await client.call(prompt, {
+      timeoutMs: 60000,
+      maxOutputTokens: 8192,
+      responseMimeType: "application/json",
+      retries: 2,
+    });
+
+    if (!response || response.error || !response.text) {
+      console.error(
+        `[PPT] Gemini chunk ${chunkNo}/${totalChunks} failed:`,
+        response?.message || "Empty Gemini response"
+      );
+      return null;
+    }
+
+    const parsed = parseAIJson(response.text);
+
+    if (!parsed || !Array.isArray(parsed.slides)) {
+      console.error(
+        `[PPT] Invalid JSON response for chunk ${chunkNo}/${totalChunks}`
+      );
+      return null;
+    }
+
+    const slides = parsed.slides
+      .map((slide, index) =>
+        normalizeSlide(slide, startNo + index, cfg)
+      )
+      .filter(Boolean);
+
+    if (slides.length !== count) {
+      console.warn(
+        `[PPT] Chunk ${chunkNo}: expected ${count} slides, received ${slides.length}`
+      );
+    }
+
+    if (!slides.length) {
+      console.error(`[PPT] Chunk ${chunkNo} produced no valid slides`);
+      return null;
+    }
+
+    console.log(
+      `[PPT] Chunk ${chunkNo}/${totalChunks}: ${slides.length} slides generated`
+    );
+
+    return {
+      title: shorten(parsed.title || "", 120),
+      subtitle: shorten(parsed.subtitle || "", 180),
+      slides,
+    };
   } catch (error) {
-    console.warn(`[PPT] AI chunk ${chunkNo}/${totalChunks} failed:`, error.message);
+    console.error(
+      `[PPT] AI chunk ${chunkNo}/${totalChunks} failed:`,
+      error.message
+    );
     return null;
   }
 }
@@ -413,52 +511,130 @@ function enforceVariety(slides, cfg) {
 async function generatePPTContent(cfg) {
   const total = cfg.slides;
   const chunks = [];
-  for (let start = 1; start <= total; start += CHUNK_SIZE) chunks.push({ start, count: Math.min(CHUNK_SIZE, total - start + 1) });
 
-  const slides = [];
+  for (let start = 1; start <= total; start += CHUNK_SIZE) {
+    chunks.push({
+      start,
+      count: Math.min(CHUNK_SIZE, total - start + 1),
+    });
+  }
+
   let mainTitle = cfg.topic;
   let subtitle = "";
 
-  // Bounded parallel generation: 2 Gemini requests at a time.
-  // This keeps 15-20 slide decks fast without creating a large quota spike.
-  const chunkResults = await mapWithConcurrency(chunks, 2, async (part, idx) =>
-    callAIChunk(cfg, part.start, part.count, mainTitle, idx + 1, chunks.length)
+  console.log(
+    `[PPT] Starting AI generation: ${total} slides, ${chunks.length} chunks`
   );
 
-  for (const result of chunkResults) {
-    if (result) {
-      if (result.title && mainTitle === cfg.topic) mainTitle = result.title;
-      if (result.subtitle && !subtitle) subtitle = result.subtitle;
-      slides.push(...result.slides);
+  const chunkResults = await mapWithConcurrency(
+    chunks,
+    2,
+    async (part, idx) => {
+      const result = await callAIChunk(
+        cfg,
+        part.start,
+        part.count,
+        mainTitle,
+        idx + 1,
+        chunks.length
+      );
+
+      return {
+        ...part,
+        result,
+      };
     }
+  );
+
+  const slides = [];
+
+  for (const item of chunkResults) {
+    if (!item.result) {
+      throw new Error(
+        `AI presentation generation failed at chunk ${chunks.indexOf(item) + 1}. Please retry.`
+      );
+    }
+
+    const result = item.result;
+
+    if (result.title && mainTitle === cfg.topic) {
+      mainTitle = result.title;
+    }
+
+    if (result.subtitle && !subtitle) {
+      subtitle = result.subtitle;
+    }
+
+    if (!Array.isArray(result.slides) || result.slides.length !== item.count) {
+      throw new Error(
+        `AI generated incomplete content. Expected ${item.count} slides but received ${result.slides?.length || 0}.`
+      );
+    }
+
+    slides.push(...result.slides);
   }
 
   const normalized = [];
   const seen = new Set();
+
   for (const slide of slides) {
-    const key = `${slide.title.toLowerCase()}|${slide.content[0]?.toLowerCase() || ""}`;
-    if (seen.has(key)) continue;
+    if (!slide || !slide.title || !Array.isArray(slide.content)) {
+      continue;
+    }
+
+    const key = `${slide.title.toLowerCase().trim()}|${String(
+      slide.content[0] || ""
+    ).toLowerCase().trim()}`;
+
+    if (seen.has(key)) {
+      throw new Error(
+        "AI generated duplicate slide content. Please regenerate the presentation."
+      );
+    }
+
     seen.add(key);
     normalized.push(slide);
-    if (normalized.length >= total) break;
   }
 
-  while (normalized.length < total) normalized.push(fallbackSlide(normalized.length + 1, total, cfg, mainTitle));
-  normalized.length = total;
-  normalized.forEach((s, i) => { s.slideNumber = i + 1; });
-
-  // Guarantee valid content and layouts.
-  for (let i = 0; i < normalized.length; i++) {
-    if (!normalized[i].title) normalized[i].title = `${mainTitle} — ${i + 1}`;
-    if (!Array.isArray(normalized[i].content) || !normalized[i].content.length) normalized[i].content = [normalized[i].title];
-    normalized[i].layout = KNOWN_LAYOUTS.includes(normalized[i].layout) ? normalized[i].layout : heuristicLayout(normalized[i], cfg);
+  if (normalized.length !== total) {
+    throw new Error(
+      `Incomplete presentation: requested ${total} slides, received ${normalized.length}.`
+    );
   }
+
+  normalized.forEach((slide, index) => {
+    slide.slideNumber = index + 1;
+
+    if (!slide.title.trim()) {
+      throw new Error(`Slide ${index + 1} has no title.`);
+    }
+
+    if (!slide.content.length) {
+      throw new Error(`Slide ${index + 1} has no content.`);
+    }
+
+    slide.layout = KNOWN_LAYOUTS.includes(slide.layout)
+      ? slide.layout
+      : heuristicLayout(slide, cfg);
+  });
 
   const varied = enforceVariety(normalized, cfg);
-  enforceBookends(varied, cfg, total);
-  varied.forEach((s, i) => { s.slideNumber = i + 1; });
 
-  return { title: mainTitle || cfg.topic, subtitle, slides: varied };
+  enforceBookends(varied, cfg, total);
+
+  varied.forEach((slide, index) => {
+    slide.slideNumber = index + 1;
+  });
+
+  console.log(
+    `[PPT] Successfully generated ${varied.length}/${total} AI slides`
+  );
+
+  return {
+    title: mainTitle || cfg.topic,
+    subtitle,
+    slides: varied,
+  };
 }
 
 // ============================================================
@@ -1378,3 +1554,4 @@ module.exports = {
   NARRATION_MODES,
   KNOWN_LAYOUTS,
 };
+
