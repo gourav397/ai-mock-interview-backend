@@ -292,8 +292,8 @@ async function main() {
   await mongoose.connect(process.env.MONGO_URI);
   console.log("MongoDB connected.");
 
-  const categories = Object.keys(CONFIG);
-  const banks = await QuestionBank.find({
+// Process ONLY General Science. Other categories remain untouched.
+const categories = ["General Science"];  const banks = await QuestionBank.find({
     category: { $in: categories },
     difficulty: { $in: DIFFICULTIES },
   });
