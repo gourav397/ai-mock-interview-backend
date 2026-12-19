@@ -8,6 +8,8 @@ const { withGenLock } = require("../utils/genLock");
 const QuestionBank = require("../models/QuestionBank");
 const SeenQuestions = require("../models/SeenQuestions");
 const { sanitizeBank } = require("../utils/questionSanitizer");
+const { userAuth } = require("../middleware/userAuth");
+const { premiumAuth } = require("../middleware/premiumAuth");
 
 const router = express.Router();
 
@@ -350,8 +352,8 @@ function chooseQuestions(pool, count, seenSet) {
   };
 }
 
-router.get("/generate", async (req, res) => {
-  const startedAt = Date.now();
+router.get("/generate", userAuth, premiumAuth, async (req, res) => {
+    const startedAt = Date.now();
 
   try {
     const category = String(req.query.category || "").trim();

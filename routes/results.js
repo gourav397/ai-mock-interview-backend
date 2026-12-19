@@ -5,12 +5,19 @@ const express = require("express");
 const mongoose = require("mongoose");
 const Result = require("../models/Result");
 
+const { userAuth } = require("../middleware/userAuth");
+const { premiumAuth } = require("../middleware/premiumAuth");
+
 const router = express.Router();
 
-// Save test result
-router.post("/", async (req, res) => {
+// Save result — active subscription required
+router.post("/", userAuth, premiumAuth, async (req, res) => {
   try {
-    const result = new Result(req.body);
+    const result = new Result({
+      ...req.body,
+      user: req.user._id,
+    });
+
     await result.save();
 
     return res.status(201).json({
@@ -21,13 +28,13 @@ router.post("/", async (req, res) => {
     console.error("Result save error:", error);
 
     return res.status(500).json({
-      message: error.message,
+      message: "Unable to save result",
     });
   }
 });
 
-// Get complete result details
-router.get("/detail/:id", async (req, res) => {
+// Get complete result details — owner only
+router.get("/detail/:id", userAuth, premiumAuth, async (req, res) => {
   try {
     const { id } = req.params;
 
@@ -37,7 +44,10 @@ router.get("/detail/:id", async (req, res) => {
       });
     }
 
-    const result = await Result.findById(id).lean();
+    const result = await Result.findOne({
+      _id: id,
+      user: req.user._id,
+    }).lean();
 
     if (!result) {
       return res.status(404).json({
@@ -55,8 +65,8 @@ router.get("/detail/:id", async (req, res) => {
   }
 });
 
-// Get all results for a user
-router.get("/:userId", async (req, res) => {
+// Get logged-in user's results
+router.get("/:userId", userAuth, premiumAuth, async (req, res) => {
   try {
     const { userId } = req.params;
 
@@ -66,14 +76,20 @@ router.get("/:userId", async (req, res) => {
       });
     }
 
+    if (userId !== req.user._id.toString()) {
+      return res.status(403).json({
+        message: "You cannot access another user's results",
+      });
+    }
+
     const results = await Result.find({
-  user: userId,
-})
-  .select(
-    "_id user category difficulty totalQuestions score percentage correctQuestions wrongQuestions skippedQuestions performance createdAt"
-  )
-  .sort({ createdAt: -1 })
-  .lean();
+      user: req.user._id,
+    })
+      .select(
+        "_id user category difficulty totalQuestions score percentage correctQuestions wrongQuestions skippedQuestions performance createdAt"
+      )
+      .sort({ createdAt: -1 })
+      .lean();
 
     return res.json(results);
   } catch (error) {

@@ -7,10 +7,11 @@ const crypto = require("crypto");
 const router = express.Router();
 
 const { userAuth } = require("../middleware/userAuth");
+const { premiumAuth } = require("../middleware/premiumAuth");
 const QuestionBank = require("../models/QuestionBank");
 const QuizBattle = require("../models/QuizBattle");
 
-router.use(userAuth);
+router.use(userAuth, premiumAuth);
 
 // ------------------------------------------------------------
 // Helpers

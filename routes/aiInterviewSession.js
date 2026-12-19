@@ -3,8 +3,12 @@ const QuestionBank = require("../models/QuestionBank");
 const InterviewSession = require("../models/InterviewSession");
 const { callJSON } = require("../utils/aiChat");
 const { getUser } = require("../utils/reqUser");
+const { userAuth } = require("../middleware/userAuth");
+const { premiumAuth } = require("../middleware/premiumAuth");
 
 const router = express.Router();
+// All interview-session endpoints require an active Premium subscription.
+router.use(userAuth, premiumAuth);
 // ⭐ PUBLIC categories route — frontend isi ko call karta hai
 router.get("/categories", (req, res) => {
   res.json({
