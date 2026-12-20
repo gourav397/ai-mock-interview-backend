@@ -131,12 +131,29 @@ const CONFIG = {
     "General Mathematics": /./,
   },
 
-  "General Science": {
-    "Physics": /physics|force|motion|energy|work|power|light|sound|electricity|magnet|heat|भौतिकी|बल|गति|ऊर्जा|प्रकाश|ध्वनि|विद्युत|चुंबक/i,
-    "Chemistry": /chemistry|atom|molecule|element|compound|acid|base|salt|metal|non.?metal|रसायन|परमाणु|अणु|अम्ल|क्षार|धातु/i,
-    "Biology": /biology|cell|tissue|organ|human body|blood|plant|animal|nutrition|disease|जीवविज्ञान|कोशिका|ऊतक|मानव शरीर|रक्त|पौधा|पोषण|रोग/i,
-    "Environment": /environment|ecosystem|pollution|biodiversity|greenhouse|पर्यावरण|पारिस्थितिकी|प्रदूषण|जैव विविधता/i,
-    "General Science": /./,
+   "General Science": {
+    "Physics": /physics|भौतिकी/i,
+    "Units and Measurements": /unit of measurement|si unit|fundamental unit|derived unit|dimensional formula|measuring instrument|vernier|screw gauge|least count|मात्रक|मापन/i,
+    "Motion and Force": /newton.?s law|inertia|momentum|friction|gravitation|gravity|acceleration|velocity|buoyancy|upthrust|pressure|centripetal|बल|जड़त्व|संवेग|घर्षण|गुरुत्व|त्वरण|दाब|उत्प्लावन/i,
+    "Work Energy and Power": /work done|kinetic energy|potential energy|mechanical energy|power of a machine|conservation of energy|कार्य ऊर्जा|गतिज ऊर्जा|स्थितिज ऊर्जा|शक्ति/i,
+    "Heat and Temperature": /temperature|boiling point|melting point|specific heat|latent heat|thermal expansion|conduction|convection|radiation of heat|तापमान|क्वथनांक|गलनांक|ऊष्मा/i,
+    "Light": /reflection of light|refraction of light|dispersion|scattering of light|spectrum|lens|mirror|prism|rainbow|परावर्तन|अपवर्तन|प्रकीर्णन|लेंस|दर्पण|इंद्रधनुष/i,
+    "Sound": /sound wave|frequency of sound|wavelength of sound|ultrasonic|infrasonic|echo|sonar|ध्वनि तरंग|आवृत्ति|प्रतिध्वनि/i,
+    "Electricity and Magnetism": /electric current|electric circuit|resistance|ohm.?s law|electric power|electric charge|electromagnet|magnetic field|magnetic force|generator|motor|विद्युत धारा|प्रतिरोध|ओम का नियम|चुंबकीय क्षेत्र|विद्युत चुंबक/i,
+    "Chemistry": /chemistry|रसायन विज्ञान/i,
+    "Atoms and Molecules": /atom|molecule|atomic number|mass number|isotope|isobar|valency|electron|proton|neutron|परमाणु|अणु|परमाणु क्रमांक|समस्थानिक|संयोजकता/i,
+    "Elements and Compounds": /element|compound|mixture|metalloid|periodic table|periodic classification|तत्व|यौगिक|मिश्रण|आवर्त सारणी/i,
+    "Acids Bases and Salts": /acid|alkali|base|ph value|neutralisation|indicator|litmus|अम्ल|क्षार|लवण|उदासीनीकरण/i,
+    "Metals and Non-Metals": /metal|non.?metal|corrosion|rusting|alloy|ore|धातु|अधातु|मिश्रधातु|संक्षारण/i,
+    "Chemical Reactions": /chemical reaction|oxidation|reduction|oxidation state|catalyst|combination reaction|decomposition reaction|displacement reaction|chemical equation|रासायनिक अभिक्रिया|ऑक्सीकरण|अपचयन|उत्प्रेरक/i,
+    "Biology": /biology|जीव विज्ञान/i,
+    "Human Body": /human body|digestive system|respiratory system|circulatory system|nervous system|excretory system|heart|kidney|liver|brain|मानव शरीर|पाचन तंत्र|श्वसन तंत्र|रक्त परिसंचरण|हृदय|गुर्दा|मस्तिष्क/i,
+    "Nutrition": /nutrition|nutrient|vitamin|protein|carbohydrate|fat|mineral deficiency|balanced diet|पोषण|विटामिन|प्रोटीन|कार्बोहाइड्रेट|संतुलित आहार/i,
+    "Diseases and Prevention": /disease|virus|bacteria|infection|vaccine|vaccination|pathogen|deficiency disease|रोग|विषाणु|जीवाणु|संक्रमण|टीका|वैक्सीन/i,
+    "Plant Biology": /photosynthesis|transpiration|pollination|plant tissue|plant hormone|stomata|chlorophyll|पादप|प्रकाश संश्लेषण|वाष्पोत्सर्जन|परागण|हरितलवक/i,
+    "Animal Biology": /animal|mammal|reptile|amphibian|insect|vertebrate|invertebrate|प्राणी|स्तनधारी|सरीसृप|उभयचर|कशेरुकी/i,
+    "Cell Biology": /cell|tissue|nucleus|mitochondria|chromosome|dna|rna|cell membrane|कोशिका|ऊतक|केंद्रक|गुणसूत्र/i,
+    "Environment and Ecology": /environment|ecosystem|ecology|biodiversity|pollution|greenhouse|global warming|ozone layer|biomagnification|eutrophication|wetland|ramsar|food chain|पर्यावरण|पारिस्थितिकी|जैव विविधता|प्रदूषण|वैश्विक तापन|ओजोन/i,
   },
 
   "General Hindi": {
@@ -189,39 +206,63 @@ function normalize(value) {
 }
 
 function questionText(q) {
-  const options = Array.isArray(q.options)
-    ? q.options.map(o => typeof o === "string" ? o : o?.text || "").join(" ")
-    : "";
-
-  return [
-    q.question,
-    q.correctAnswer,
-    options,
-  ].filter(Boolean).join(" ");
+  return normalize(q.question);
 }
 
 function questionKey(q) {
   return normalize(q.question).split(" / ")[0];
 }
 
+const GENERAL_SCIENCE_RULES = [
+  ["Environment and Ecology", /environment|ecosystem|ecology|biodiversity|pollution|greenhouse|global warming|ozone layer|biomagnification|eutrophication|wetland|ramsar|food chain|पर्यावरण|पारिस्थितिकी|जैव विविधता|प्रदूषण|वैश्विक तापन|ओजोन/i],
+  ["Units and Measurements", /unit of measurement|si unit|fundamental unit|derived unit|dimensional formula|measuring instrument|vernier|screw gauge|least count|मात्रक|मापन/i],
+  ["Work Energy and Power", /work done|kinetic energy|potential energy|mechanical energy|power of a machine|conservation of energy|कार्य ऊर्जा|गतिज ऊर्जा|स्थितिज ऊर्जा|शक्ति/i],
+  ["Heat and Temperature", /temperature|boiling point|melting point|specific heat|latent heat|thermal expansion|conduction|convection|radiation of heat|तापमान|क्वथनांक|गलनांक|ऊष्मा/i],
+  ["Electricity and Magnetism", /electric current|electric circuit|resistance|ohm.?s law|electric power|electric charge|electromagnet|magnetic field|magnetic force|generator|motor|विद्युत धारा|प्रतिरोध|ओम का नियम|चुंबकीय क्षेत्र/i],
+  ["Motion and Force", /newton.?s law|inertia|momentum|friction|gravitation|gravity|acceleration|velocity|buoyancy|upthrust|centripetal|जड़त्व|संवेग|घर्षण|गुरुत्व|त्वरण|उत्प्लावन/i],
+  ["Light", /reflection of light|refraction of light|dispersion|scattering of light|spectrum|lens|mirror|prism|rainbow|परावर्तन|अपवर्तन|प्रकीर्णन|लेंस|दर्पण/i],
+  ["Sound", /sound wave|frequency of sound|wavelength of sound|ultrasonic|infrasonic|echo|sonar|ध्वनि तरंग|प्रतिध्वनि/i],
+  ["Acids Bases and Salts", /acid|alkali|base|ph value|neutralisation|indicator|litmus|अम्ल|क्षार|लवण|उदासीनीकरण/i],
+  ["Atoms and Molecules", /atom|molecule|atomic number|mass number|isotope|isobar|valency|electron|proton|neutron|परमाणु|अणु|समस्थानिक|संयोजकता/i],
+  ["Metals and Non-Metals", /metal|non.?metal|corrosion|rusting|alloy|ore|धातु|अधातु|मिश्रधातु|संक्षारण/i],
+  ["Chemical Reactions", /chemical reaction|oxidation|reduction|oxidation state|catalyst|combination reaction|decomposition reaction|displacement reaction|chemical equation|रासायनिक अभिक्रिया|ऑक्सीकरण|अपचयन|उत्प्रेरक/i],
+  ["Elements and Compounds", /element|compound|mixture|metalloid|periodic table|periodic classification|तत्व|यौगिक|मिश्रण|आवर्त सारणी/i],
+  ["Human Body", /human body|digestive system|respiratory system|circulatory system|nervous system|excretory system|heart|kidney|liver|brain|मानव शरीर|पाचन तंत्र|श्वसन तंत्र|हृदय|गुर्दा|मस्तिष्क/i],
+  ["Nutrition", /nutrition|nutrient|vitamin|protein|carbohydrate|balanced diet|पोषण|विटामिन|प्रोटीन|कार्बोहाइड्रेट|संतुलित आहार/i],
+  ["Diseases and Prevention", /disease|virus|bacteria|infection|vaccine|vaccination|pathogen|deficiency disease|रोग|विषाणु|जीवाणु|संक्रमण|टीका/i],
+  ["Plant Biology", /photosynthesis|transpiration|pollination|plant tissue|plant hormone|stomata|chlorophyll|प्रकाश संश्लेषण|वाष्पोत्सर्जन|परागण|हरितलवक/i],
+  ["Animal Biology", /mammal|reptile|amphibian|insect|vertebrate|invertebrate|स्तनधारी|सरीसृप|उभयचर|कशेरुकी/i],
+  ["Cell Biology", /cell|tissue|nucleus|mitochondria|chromosome|dna|rna|cell membrane|कोशिका|ऊतक|केंद्रक|गुणसूत्र/i],
+  ["Physics", /physics|physical quantity|भौतिकी/i],
+  ["Chemistry", /chemistry|रसायन विज्ञान/i],
+  ["Biology", /biology|जीव विज्ञान/i],
+];
+
 function classifyQuestion(category, q) {
   const topicRules = CONFIG[category];
   const validTopics = Object.keys(topicRules);
   const existingTopic = String(q.topic || "").trim();
 
-  // Keep an existing topic if it belongs to this subject's approved list.
-  if (validTopics.includes(existingTopic)) return existingTopic;
+  if (validTopics.includes(existingTopic)) {
+    return existingTopic;
+  }
 
   const text = questionText(q);
 
+  if (category === "General Science") {
+    for (const [topic, regex] of GENERAL_SCIENCE_RULES) {
+      if (regex.test(text)) return topic;
+    }
+
+    return "Needs Review";
+  }
+
   for (const [topic, regex] of Object.entries(topicRules)) {
-    if (topic === validTopics[validTopics.length - 1]) continue;
     if (regex.test(text)) return topic;
   }
 
   return validTopics[validTopics.length - 1];
 }
-
 function isValidQuestion(q) {
   if (!q || typeof q.question !== "string" || !q.question.trim()) return false;
   if (!Array.isArray(q.options) || q.options.length !== 4) return false;
@@ -376,8 +417,10 @@ const categories = ["General Science"];  const banks = await QuestionBank.find({
 
   // Prepare every category, topic and difficulty.
   for (const category of categories) {
-    for (const topic of Object.keys(CONFIG[category])) {
-      for (const difficulty of DIFFICULTIES) {
+for (const topic of Object.keys(CONFIG[category]).filter(
+  topic => topic !== "Needs Review"
+)) {
+        for (const difficulty of DIFFICULTIES) {
         const bank = bankMap.get(`${category}|${difficulty}`);
         const key = `${category}|${difficulty}|${topic}`;
 
@@ -527,8 +570,10 @@ const categories = ["General Science"];  const banks = await QuestionBank.find({
   const report = [];
 
   for (const category of categories) {
-    for (const topic of Object.keys(CONFIG[category])) {
-      for (const difficulty of DIFFICULTIES) {
+for (const topic of Object.keys(CONFIG[category]).filter(
+  topic => topic !== "Needs Review"
+)) {
+        for (const difficulty of DIFFICULTIES) {
         const bank = finalBanks.find(
           b => b.category === category && b.difficulty === difficulty
         );
