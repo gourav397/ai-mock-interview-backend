@@ -7,7 +7,6 @@ const mongoose = require("mongoose");
 const StudyNote = require("../models/StudyNote");
 const { userAuth } = require("../middleware/userAuth");
 const { ownerAuth } = require("../middleware/ownerAuth");
-const { premiumAuth } = require("../middleware/premiumAuth");
 
 const router = express.Router();
 
@@ -64,8 +63,8 @@ function handleError(res, error) {
 // GET /api/study-notes
 // ======================================================
 
-router.get("/", userAuth, premiumAuth, async (req, res) => {
-  try {
+router.get("/", userAuth, async (req, res) => {
+      try {
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 20));
 
@@ -124,8 +123,8 @@ router.get("/", userAuth, premiumAuth, async (req, res) => {
 // GET /api/study-notes/:id
 // ======================================================
 
-router.get("/:id", userAuth, premiumAuth, async (req, res) => {
-  try {
+router.get("/:id", userAuth, async (req, res) => {
+      try {
     if (!validId(req.params.id)) {
       return res.status(400).json({
         success: false,

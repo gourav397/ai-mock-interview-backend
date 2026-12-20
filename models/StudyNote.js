@@ -167,12 +167,13 @@ const studyNoteSchema = new mongoose.Schema({
   timestamps: true
 });
 
-// Same exam + subject + topic + language = one notes document
+// Same exam + subject + topic + title + language = one notes document
 studyNoteSchema.index(
   {
     examCategory: 1,
     subject: 1,
     topic: 1,
+    title: 1,
     language: 1
   },
   { unique: true }
