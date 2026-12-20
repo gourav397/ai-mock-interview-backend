@@ -14,7 +14,7 @@ const cors = require("cors");
 const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
 const path = require("path");
-
+const supportRoutes = require("./routes/supportRoutes");
 // ============================================================
 // STARTUP DIAGNOSTIC — stale deploy detection + key status
 // SECURITY: keys kabhi print nahi hoti, sirf count + masked preview
@@ -109,6 +109,14 @@ app.use(
   })
 );
 app.use(express.json({ limit: '10mb' }));
+// Support screenshots
+app.use(
+  "/uploads",
+  express.static(path.join(__dirname, "uploads"))
+);
+
+// Manual Help & Support API
+app.use("/api/support", supportRoutes);
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use("/api/class-exam", classExamRoutes);
 
