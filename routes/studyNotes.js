@@ -248,10 +248,279 @@ router.post("/", ownerAuth, async (req, res) => {
   }
 });
 
+
+// BULK IMPORT PYQs — append without overwriting existing questions
+router.post("/:id/pyqs/bulk", ownerAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { pyqs } = req.body;
+
+    if (!validId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid Study Note ID",
+      });
+    }
+
+    if (!Array.isArray(pyqs) || pyqs.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide questions",
+      });
+    }
+
+    if (pyqs.length > 1000) {
+      return res.status(400).json({
+        success: false,
+        message: "Maximum 1000 questions allowed per import",
+      });
+    }
+
+    const note = await StudyNote.findById(id);
+
+    if (!note) {
+      return res.status(404).json({
+        success: false,
+        message: "Study note not found",
+      });
+    }
+
+    const normalize = (value = "") =>
+      String(value)
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]/gu, "");
+
+    const existingQuestions = new Set(
+      (note.pyqs || []).map((q) => normalize(q.question))
+    );
+
+    const seenInBatch = new Set();
+    const accepted = [];
+    let duplicateCount = 0;
+    let invalidCount = 0;
+
+    for (const item of pyqs) {
+      const question = String(item?.question || "").trim();
+      const options = Array.isArray(item?.options)
+        ? item.options.map((x) => String(x || "").trim())
+        : [];
+
+      const answer = String(item?.correctAnswer || "").trim();
+
+      if (
+        !question ||
+        options.length !== 4 ||
+        options.some((x) => !x) ||
+        !answer
+      ) {
+        invalidCount++;
+        continue;
+      }
+
+      const answerIndex = answer.match(/^[A-D]$/i)
+        ? answer.toUpperCase().charCodeAt(0) - 65
+        : -1;
+
+      const correctAnswer =
+        answerIndex >= 0
+          ? options[answerIndex]
+          : options.find(
+              (option) => normalize(option) === normalize(answer)
+            );
+
+      if (!correctAnswer) {
+        invalidCount++;
+        continue;
+      }
+
+      const key = normalize(question);
+
+      if (existingQuestions.has(key) || seenInBatch.has(key)) {
+        duplicateCount++;
+        continue;
+      }
+
+      seenInBatch.add(key);
+
+      const yearValue = Number(item.year);
+      const year =
+        Number.isInteger(yearValue) &&
+        yearValue >= 1900 &&
+        yearValue <= 2100
+          ? yearValue
+          : null;
+
+      accepted.push({
+        question,
+        options,
+        correctAnswer,
+        explanation: String(item.explanation || "").trim(),
+        exam: String(item.exam || "Group D").trim(),
+        year,
+        source: String(item.source || "").trim(),
+        verified: false,
+      });
+    }
+
+    if (accepted.length > 0) {
+      note.pyqs.push(...accepted);
+      await note.save();
+    }
+
+    return res.json({
+      success: true,
+      addedCount: accepted.length,
+      duplicateCount,
+      invalidCount,
+      totalQuestions: note.pyqs.length,
+      message: `${accepted.length} questions added successfully`,
+    });
+  } catch (error) {
+    console.error("Bulk PYQ import error:", error);
+    return handleError(res, error);
+  }
+});
+
+
 // ======================================================
 // ADMIN: EDIT NOTES
 // PATCH /api/study-notes/:id
 // ======================================================
+// BULK IMPORT PYQs — existing questions ko delete/replace nahi karega
+router.post("/:id/pyqs/bulk", ownerAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { pyqs } = req.body;
+
+    if (!validId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid Study Note ID",
+      });
+    }
+
+    if (!Array.isArray(pyqs) || pyqs.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide questions",
+      });
+    }
+
+    if (pyqs.length > 1000) {
+      return res.status(400).json({
+        success: false,
+        message: "Maximum 1000 questions allowed per import",
+      });
+    }
+
+    const note = await StudyNote.findById(id);
+
+    if (!note) {
+      return res.status(404).json({
+        success: false,
+        message: "Study note not found",
+      });
+    }
+
+    const normalize = (value = "") =>
+      String(value)
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]/gu, "");
+
+    const existingQuestions = new Set(
+      (note.pyqs || []).map((q) => normalize(q.question))
+    );
+
+    const seenInBatch = new Set();
+    const accepted = [];
+    let duplicateCount = 0;
+    let invalidCount = 0;
+
+    for (const item of pyqs) {
+      const question = String(item?.question || "").trim();
+
+      const options = Array.isArray(item?.options)
+        ? item.options.map((x) => String(x || "").trim())
+        : [];
+
+      const answer = String(item?.correctAnswer || "").trim();
+
+      if (
+        !question ||
+        options.length !== 4 ||
+        options.some((x) => !x) ||
+        !answer
+      ) {
+        invalidCount++;
+        continue;
+      }
+
+      const answerIndex = answer.match(/^[A-D]$/i)
+        ? answer.toUpperCase().charCodeAt(0) - 65
+        : -1;
+
+      const correctAnswer =
+        answerIndex >= 0
+          ? options[answerIndex]
+          : options.find(
+              (option) => normalize(option) === normalize(answer)
+            );
+
+      if (!correctAnswer) {
+        invalidCount++;
+        continue;
+      }
+
+      const key = normalize(question);
+
+      if (
+        existingQuestions.has(key) ||
+        seenInBatch.has(key)
+      ) {
+        duplicateCount++;
+        continue;
+      }
+
+      seenInBatch.add(key);
+
+      const yearValue = Number(item.year);
+      const year =
+        Number.isInteger(yearValue) &&
+        yearValue >= 1900 &&
+        yearValue <= 2100
+          ? yearValue
+          : null;
+
+      accepted.push({
+        question,
+        options,
+        correctAnswer,
+        explanation: String(item.explanation || "").trim(),
+        exam: String(item.exam || "Group D").trim(),
+        year,
+        source: String(item.source || "").trim(),
+        verified: false,
+      });
+    }
+
+    if (accepted.length > 0) {
+      note.pyqs.push(...accepted);
+      await note.save();
+    }
+
+    return res.json({
+      success: true,
+      addedCount: accepted.length,
+      duplicateCount,
+      invalidCount,
+      totalQuestions: note.pyqs.length,
+      message: `${accepted.length} questions added successfully`,
+    });
+  } catch (error) {
+    console.error("Bulk PYQ import error:", error);
+    return handleError(res, error);
+  }
+});
 
 router.patch("/:id", ownerAuth, async (req, res) => {
   try {
