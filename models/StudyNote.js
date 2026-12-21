@@ -54,13 +54,21 @@ const pyqSchema = new mongoose.Schema({
   },
   exam: {
     type: String,
-    default: "Group D"
+    default: ""
   },
   year: {
     type: Number,
     min: 1900,
     max: 2100,
     default: null
+  },
+  date: {
+    type: String,
+    default: ""
+  },
+  shift: {
+    type: String,
+    default: ""
   },
   source: {
     type: String,
