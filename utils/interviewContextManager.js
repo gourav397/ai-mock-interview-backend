@@ -80,6 +80,37 @@ class ContextManager {
     };
   }
 
+  isCasualMessage(message) {
+  const text = String(message || "").toLowerCase().trim();
+
+  const casualPatterns = [
+    /^hi$/,
+    /^hello$/,
+    /^hlo$/,
+    /^hey$/,
+    /^hii+$/,
+    /^hello alex$/,
+    /^hlo alex$/,
+    /^hi alex$/,
+    /^hey alex$/,
+    /kaise ho/,
+    /kya haal/,
+    /kya hua/,
+    /kya kar rahe/,
+    /sun rahe/,
+    /are you there/,
+    /how are you/,
+    /what's up/,
+    /thank you/,
+    /^thanks$/,
+    /^ok$/,
+    /^okay$/,
+    /^bye$/
+  ];
+
+  return casualPatterns.some(pattern => pattern.test(text));
+}
+
   getNextDifficulty(sessionId) {
     const s = this.sessions.get(sessionId);
     if (!s) return 'Medium';

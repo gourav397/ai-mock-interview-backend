@@ -1,4 +1,4 @@
-// ============================================================
+﻿// ============================================================
 // utils/aiGenerator.js — AI Interview Question Generator
 // Supports arbitrary categories, bilingual MCQs, bank generation,
 // retry/top-up, partial recovery, cache, and resume questions.

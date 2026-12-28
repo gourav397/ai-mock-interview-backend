@@ -1,3 +1,4 @@
+
 require("dotenv").config();
 
 const mongoose = require("mongoose");
@@ -6,72 +7,52 @@ const { withGenLock } = require("../utils/genLock");
 const QuestionBank = require("../models/QuestionBank");
 
 const CATEGORIES = [
-  "Haryana GK", "General Knowledge", "Reasoning", "Current Affairs",
-  "Indian History", "Indian Polity", "Geography", "Science",
-  "Computer", "Python", "Cyber Security", "AI & Machine Learning",
-  "SSC", "UPSC", "Railway", "Banking", "Defence",
-  "General Hindi", "General Science", "Mathematics", "Haryana History", "Haryana Geography",
-  "Haryana Polity", "Haryana Economy", "Haryana Culture & Heritage",
-  "Haryana Environment", "Haryana Literature", "English",
+  "Indian History",
+  "Indian Polity",
+  "Geography",
+  "Science",
+  "Computer",
+  "Python",
+  "Cyber Security",
+  "AI & Machine Learning",
+
+  "SSC",
+  "UPSC",
+  "Railway",
+  "Banking",
+  "Defence",
+
+  "General Hindi",
+  "Haryana History",
+  "Haryana Geography",
+  "Haryana Polity",
+  "Haryana Economy",
+  "Haryana Culture & Heritage",
+  "Haryana Environment",
+  "Haryana Literature",
+  "English",
 
   "HPSC", "HPPSC", "UPPSC", "BPSC", "RPSC", "MPPSC", "PPSC",
-  "UKPSC", "JPSC", "CGPSC", "HTET", "UPTET", "REET", "KVS",
-  "NVS", "DSSSB", "Super TET", "Army Public School (AWES)",
-  "Haryana Police", "Delhi Police", "UP Police", "Rajasthan Police",
-  "Punjab Police", "Bihar Police", "CRPF", "BSF", "CISF", "ITBP",
-  "SSB", "LIC AAO", "LIC ADO", "NIACL AO", "EPFO", "ESIC",
-  "FCI", "India Post GDS", "ISRO", "DRDO", "BARC", "RRB ALP",
-  "CUET", "CSIR NET", "UGC NET", "SET", "NIELIT", "AAI",
-  "FSSAI", "IB ACIO", "Delhi Subordinate Services", "State Cooperative Exams"
+  "UKPSC", "JPSC", "CGPSC",
+
+  "HTET", "UPTET", "REET", "KVS", "NVS", "DSSSB",
+  "Super TET", "Army Public School (AWES)",
+
+  "Haryana Police", "Delhi Police", "UP Police",
+  "Rajasthan Police", "Punjab Police", "Bihar Police",
+  "CRPF", "BSF", "CISF", "ITBP", "SSB",
+
+  "LIC AAO", "LIC ADO", "NIACL AO", "EPFO", "ESIC",
+  "FCI", "India Post GDS", "ISRO", "DRDO", "BARC",
+  "RRB ALP", "CUET", "CSIR NET", "UGC NET", "SET",
+  "NIELIT", "AAI", "FSSAI", "IB ACIO",
+  "Delhi Subordinate Services", "State Cooperative Exams"
 ];
 
-const CLASS_CATEGORIES = [
-  // ---- Class 11 ----
-  "Class 11 Science - Physics",
-  "Class 11 Science - Chemistry",
-  "Class 11 Science - Biology",
-  "Class 11 Science - Mathematics",
-  "Class 11 Science - Computer Science",
-  "Class 11 Science - English Core",
-  "Class 11 Commerce - Accountancy",
-  "Class 11 Commerce - Business Studies",
-  "Class 11 Commerce - Economics",
-  "Class 11 Commerce - Mathematics",
-  "Class 11 Commerce - English Core",
-  "Class 11 Humanities - History",
-  "Class 11 Humanities - Geography",
-  "Class 11 Humanities - Political Science",
-  "Class 11 Humanities - Economics",
-  "Class 11 Humanities - Psychology",
-  "Class 11 Humanities - Sociology",
-  "Class 11 Humanities - English Core",
-  // ---- Class 12 ----
-  "Class 12 Science - Physics",
-  "Class 12 Science - Chemistry",
-  "Class 12 Science - Biology",
-  "Class 12 Science - Mathematics",
-  "Class 12 Science - Computer Science",
-  "Class 12 Science - English Core",
-  "Class 12 Commerce - Accountancy",
-  "Class 12 Commerce - Business Studies",
-  "Class 12 Commerce - Economics",
-  "Class 12 Commerce - Mathematics",
-  "Class 12 Commerce - English Core",
-  "Class 12 Humanities - History",
-  "Class 12 Humanities - Geography",
-  "Class 12 Humanities - Political Science",
-  "Class 12 Humanities - Economics",
-  "Class 12 Humanities - Psychology",
-  "Class 12 Humanities - Sociology",
-  "Class 12 Humanities - English Core"
-];
-
+// Group D aur Class 11/12 intentionally excluded.
 const DIFFICULTIES = ["Easy", "Medium", "Hard"];
 
-// Har run me itne naye questions (5+ keys = 90 calls/day → 16/run × 30 runs = 60 calls OK)
 const ADD_PER_RUN = parseInt(process.env.ADD_PER_RUN || "16", 10);
-
-// Gemini calls ke beech gap
 const GAP_MS = parseInt(process.env.GAP_MS || "30000", 10);
 
 function sleep(ms) {
@@ -85,10 +66,63 @@ function qKey(q) {
     .toLowerCase();
 }
 
+// Har eligible bank ka current question count nikalo.
+async function getLowestQuestionBanks() {
+  const counts = await QuestionBank.aggregate([
+    {
+      $match: {
+        category: { $in: CATEGORIES },
+        difficulty: { $in: DIFFICULTIES }
+      }
+    },
+    {
+      $project: {
+        category: 1,
+        difficulty: 1,
+        questionCount: {
+          $size: { $ifNull: ["$questions", []] }
+        }
+      }
+    }
+  ]);
+
+  const countMap = new Map();
+
+  for (const bank of counts) {
+    countMap.set(
+      `${bank.category}|||${bank.difficulty}`,
+      bank.questionCount
+    );
+  }
+
+  const banks = [];
+
+  for (const category of CATEGORIES) {
+    for (const difficulty of DIFFICULTIES) {
+      const key = `${category}|||${difficulty}`;
+
+      banks.push({
+        category,
+        difficulty,
+        count: countMap.get(key) || 0
+      });
+    }
+  }
+
+  // Sabse kam questions wale bank pehle.
+  banks.sort((a, b) =>
+    a.count - b.count ||
+    CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category) ||
+    DIFFICULTIES.indexOf(a.difficulty) - DIFFICULTIES.indexOf(b.difficulty)
+  );
+
+  return banks;
+}
+
 async function addQuestions(category, difficulty) {
-  console.log(`\n==============================`);
+  console.log("\n==============================");
   console.log(`📚 ${category} - ${difficulty}`);
-  console.log(`==============================`);
+  console.log("==============================");
 
   const bank = await QuestionBank.findOne({ category, difficulty });
   const oldQuestions = bank?.questions || [];
@@ -97,27 +131,28 @@ async function addQuestions(category, difficulty) {
   console.log(`🌱 Generating ${ADD_PER_RUN} new questions...`);
 
   let fresh = [];
+
   try {
     fresh = await withGenLock(() =>
       generateBank(category, difficulty, ADD_PER_RUN)
     );
   } catch (e) {
     console.log(`❌ Generation failed: ${e.message}`);
-    return;
+    return oldQuestions.length;
   }
 
   if (!Array.isArray(fresh) || fresh.length === 0) {
     console.log(`⚠️ ${category} - ${difficulty}: koi new question nahi mila`);
-    return;
+    return oldQuestions.length;
   }
 
-  // Existing + newly generated ke beech duplicate hatao
   const existingKeys = new Set(oldQuestions.map(qKey));
 
   const uniqueFresh = fresh.filter(q => {
     const key = qKey(q);
-    if (!key) return false;
-    if (existingKeys.has(key)) return false;
+
+    if (!key || existingKeys.has(key)) return false;
+
     existingKeys.add(key);
     return true;
   });
@@ -125,50 +160,76 @@ async function addQuestions(category, difficulty) {
   console.log(`🆕 Unique new: ${uniqueFresh.length}`);
 
   if (uniqueFresh.length === 0) {
-    console.log(`⚠️ Sab generated questions duplicate the`);
-    return;
+    console.log("⚠️ Sab generated questions duplicate the");
+    return oldQuestions.length;
   }
 
-  // Purane questions delete/replace NAHI honge — sirf append
-  const mergedQuestions = [...oldQuestions, ...uniqueFresh];
-
-  await QuestionBank.findOneAndUpdate(
+  // Sirf naye questions append honge; purane questions delete nahi honge.
+  // $push existing array ko replace karne ke bajay append karta hai.
+  const updatedBank = await QuestionBank.findOneAndUpdate(
     { category, difficulty },
-    { $set: { questions: mergedQuestions, updatedAt: new Date() } },
+    {
+      $push: { questions: { $each: uniqueFresh } },
+      $set: { updatedAt: new Date() }
+    },
     { upsert: true, new: true }
   );
 
-  console.log(`✅ SAVED: ${category} - ${difficulty} → ${mergedQuestions.length} total`);
+  const total = updatedBank.questions.length;
+
+  console.log(`✅ SAVED: ${category} - ${difficulty} → ${total} total`);
+
+  return total;
 }
 
 async function main() {
-  console.log("🚀 START: Easy + Medium + Hard banks");
+  console.log("🚀 START: Lowest-question banks first");
 
   await mongoose.connect(process.env.MONGO_URI);
   console.log("✅ MongoDB connected");
 
   try {
-    for (const category of CATEGORIES) {
-      for (const difficulty of DIFFICULTIES) {
-        await addQuestions(category, difficulty);
+    const banks = await getLowestQuestionBanks();
 
-        // 🚫 Quota khatam → turant stop, baaki runs waste mat karo
-        if (isQuotaExhausted()) {
-          console.log("🚫 Daily quota khatam — run roka. Reset ke baad dobara chalao.");
-          break;
-        }
+    console.log(`📊 Total eligible banks: ${banks.length}`);
+    console.log("\n🏆 FIRST 15 LOWEST-COUNT BANKS:");
 
+    banks.slice(0, 15).forEach((bank, index) => {
+      console.log(
+        `${index + 1}. ${bank.category} - ${bank.difficulty}: ${bank.count} questions`
+      );
+    });
+
+    for (let i = 0; i < banks.length; i++) {
+      if (isQuotaExhausted()) {
+        console.log("🚫 Daily Gemini quota exhausted. Stopping.");
+        break;
+      }
+
+      const bank = banks[i];
+
+      console.log(
+        `\n📍 Priority ${i + 1}/${banks.length} | Starting count: ${bank.count}`
+      );
+
+      await addQuestions(bank.category, bank.difficulty);
+
+      if (isQuotaExhausted()) {
+        console.log("🚫 Daily Gemini quota exhausted. Stopping.");
+        break;
+      }
+
+      if (i < banks.length - 1) {
         console.log(`⏳ ${GAP_MS / 1000}s wait...`);
         await sleep(GAP_MS);
       }
-      if (isQuotaExhausted()) break;
     }
 
     console.log("\n=================================");
     console.log("🎉 ALL DONE");
     console.log("=================================");
   } catch (e) {
-    console.log("❌ MAIN ERROR:", e.message);
+    console.log("❌ MAIN ERROR:", e);
   } finally {
     await mongoose.disconnect();
     console.log("🔌 MongoDB disconnected");

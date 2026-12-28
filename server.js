@@ -68,6 +68,8 @@ const questionBankRoutes = require("./routes/questionBankRoutes");
 const subscriptionRoutes = require("./routes/subscription");
 
 const { ownerAuth } = require("./middleware/ownerAuth");
+const voiceRealtimeRoutes = require("./routes/voiceRealtimeRoutes");
+
 
 const app = express();
 app.set("trust proxy", 1);
@@ -117,7 +119,7 @@ app.use("/api/support", supportRoutes);
 app.use("/api/study-notes", studyNotesRoutes);
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use("/api/class-exam", classExamRoutes);
-
+app.use("/ai-interview/voice-tts", voiceRealtimeRoutes);
 // =======================
 // RATE LIMIT
 // =======================

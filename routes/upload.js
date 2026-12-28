@@ -18,8 +18,11 @@ if (!fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 }
 
+// Temporary uploaded file storage
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, UPLOAD_DIR),
+  destination: (req, file, cb) => {
+    cb(null, UPLOAD_DIR);
+  },
   filename: (req, file, cb) => {
     cb(null, `${Date.now()}${path.extname(file.originalname)}`);
   },
@@ -27,28 +30,59 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 15 * 1024 * 1024 },
+  limits: {
+    fileSize: 100 * 1024 * 1024,
+  },
   fileFilter: (req, file, cb) => {
     const allowed = [".pdf", ".docx", ".txt"];
     const ext = path.extname(file.originalname).toLowerCase();
 
     if (!allowed.includes(ext)) {
-      return cb(new Error("Only PDF, DOCX and TXT files are supported"));
+      return cb(
+        new Error("Only PDF, DOCX and TXT files are supported")
+      );
     }
 
     cb(null, true);
   },
 });
 
+// Handle Multer errors before entering the main route
+function handleResumeUpload(req, res, next) {
+  upload.single("resume")(req, res, (err) => {
+    if (err) {
+      console.error("[RESUME MULTER ERROR]", err);
+
+      if (err instanceof multer.MulterError) {
+        return res.status(400).json({
+          success: false,
+          message: err.message,
+          code: err.code,
+        });
+      }
+
+      return res.status(400).json({
+        success: false,
+        message: err.message || "Resume upload failed",
+        code: "UPLOAD_ERROR",
+      });
+    }
+
+    next();
+  });
+}
+
 function getQuestionCount(pageCount) {
   const pages = Math.max(1, Number(pageCount) || 1);
   return Math.min(10 + (pages - 1) * 5, 50);
 }
 
-router.post("/resume", upload.single("resume"), async (req, res) => {
+router.post("/resume", handleResumeUpload, async (req, res) => {
   let uploadedPath = null;
 
   try {
+    console.log("[UPLOAD] Resume request received");
+
     if (!req.file) {
       return res.status(400).json({
         success: false,
@@ -58,9 +92,21 @@ router.post("/resume", upload.single("resume"), async (req, res) => {
 
     uploadedPath = req.file.path;
 
+    console.log(
+      `[UPLOAD] File received: ${req.file.originalname}, Size: ${req.file.size} bytes`
+    );
+
+    // Extract resume text
+    console.log("[UPLOAD] Starting text extraction");
+
     const extracted = await extractText.withMetadata(uploadedPath);
+
     const extractedText = extracted.text || "";
     const pageCount = extracted.pageCount || 1;
+
+    console.log(
+      `[UPLOAD] Extraction complete. Characters=${extractedText.length}, Pages=${pageCount}`
+    );
 
     if (extractedText.trim().length < 50) {
       return res.status(400).json({
@@ -70,10 +116,11 @@ router.post("/resume", upload.single("resume"), async (req, res) => {
       });
     }
 
+    // Generate questions
     const questionCount = getQuestionCount(pageCount);
 
     console.log(
-      `[UPLOAD] Pages=${pageCount}, TargetQuestions=${questionCount}`
+      `[UPLOAD] Starting AI generation. TargetQuestions=${questionCount}`
     );
 
     const questions = await generateResumeQuestionsFast(
@@ -81,6 +128,11 @@ router.post("/resume", upload.single("resume"), async (req, res) => {
       questionCount
     );
 
+    console.log(
+      `[UPLOAD] AI generation completed. Returned=${Array.isArray(questions) ? questions.length : 0}`
+    );
+
+    // Validate generated questions
     const safeQuestions = (Array.isArray(questions) ? questions : [])
       .filter(
         (q) =>
@@ -89,7 +141,9 @@ router.post("/resume", upload.single("resume"), async (req, res) => {
           Array.isArray(q.options) &&
           q.options.length === 4 &&
           q.correctAnswer &&
-          q.options.some((op) => op.text === q.correctAnswer)
+          q.options.some(
+            (op) => op && op.text === q.correctAnswer
+          )
       )
       .map((q) => ({
         question: String(q.question),
@@ -117,13 +171,18 @@ router.post("/resume", upload.single("resume"), async (req, res) => {
       });
     }
 
+    // Save resume in MongoDB
+    console.log("[UPLOAD] Saving resume to MongoDB");
+
     const resume = await Resume.create({
       filename: req.file.filename,
       text: extractedText,
       questions: safeQuestions,
     });
 
-    return res.json({
+    console.log(`[UPLOAD] Resume saved successfully: ${resume._id}`);
+
+    return res.status(200).json({
       success: true,
       message: "Resume analyzed",
       resumeId: resume._id,
@@ -134,26 +193,44 @@ router.post("/resume", upload.single("resume"), async (req, res) => {
       extractedText,
     });
   } catch (err) {
-    console.error("[UPLOAD ERROR]", err.message);
+    console.error("[UPLOAD ERROR]", err);
 
-    return res.status(500).json({
-      success: false,
-      message: err.message || "Resume upload failed",
-    });
+    if (!res.headersSent) {
+      return res.status(500).json({
+        success: false,
+        message: err.message || "Resume upload failed",
+      });
+    }
   } finally {
+    // Delete temporary uploaded file
     if (uploadedPath) {
       try {
         if (fs.existsSync(uploadedPath)) {
           fs.unlinkSync(uploadedPath);
+          console.log("[UPLOAD] Temporary file deleted");
         }
       } catch (cleanupError) {
-        console.warn(
+        console.error(
           "[UPLOAD] Temporary file cleanup failed:",
-          cleanupError.message
+          cleanupError
         );
       }
     }
   }
+});
+
+// Catch unexpected errors in this router
+router.use((err, req, res, next) => {
+  console.error("[UPLOAD ROUTER ERROR]", err);
+
+  if (res.headersSent) {
+    return next(err);
+  }
+
+  return res.status(500).json({
+    success: false,
+    message: err.message || "Upload server error",
+  });
 });
 
 module.exports = router;

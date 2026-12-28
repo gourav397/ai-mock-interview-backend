@@ -17,7 +17,7 @@ const {
   isQuotaExhausted,
 } = require("../utils/aiGenerator");
 
-const TARGET_PER_DIFFICULTY = 50;
+const TARGET_PER_DIFFICULTY = 200;
 const BATCH_SIZE = 8;
 const DIFFICULTIES = ["Easy", "Medium", "Hard"];
 
@@ -91,23 +91,33 @@ const CONFIG = {
   },
 
   "Reasoning": {
-    "Analogy": /analogy|सादृश्य|समानता/i,
-    "Classification": /classification|odd one|असंगत|वर्गीकरण/i,
-    "Number and Alphabet Series": /series|sequence|श्रृंखला|क्रम/i,
-    "Coding Decoding": /coding|decoding|कोडिंग|डिकोडिंग/i,
-    "Blood Relations": /blood relation|family relation|पारिवारिक संबंध|रक्त संबंध/i,
-    "Direction and Distance": /direction|distance|north|south|east|west|दिशा|दूरी|उत्तर दिशा|दक्षिण दिशा/i,
-    "Order and Ranking": /ranking|order|position|क्रम|रैंक|स्थान/i,
-    "Clock": /clock|घड़ी|कितने बजे/i,
-    "Calendar": /calendar|leap year|कैलेंडर|अधिवर्ष/i,
-    "Syllogism": /syllogism|conclusion|निष्कर्ष|न्यायवाक्य/i,
-    "Seating Arrangement": /seating|sitting arrangement|बैठक व्यवस्था/i,
-    "Venn Diagram": /venn diagram|वेन आरेख/i,
-    "Non Verbal Reasoning": /mirror image|water image|paper folding|paper cutting|figure counting|दर्पण प्रतिबिंब|जल प्रतिबिंब/i,
-    "Mathematical Reasoning": /mathematical operation|mathematical symbol|गणितीय संक्रिया/i,
-    "Statement and Conclusion": /statement|assumption|argument|कथन|मान्यता|तर्क/i,
-    "General Reasoning": /./,
-  },
+  "Analogy": /analogy|similarity|सादृश्य|समानता/i,
+  "Classification": /classification|odd one out|असंगत|वर्गीकरण/i,
+  "Number Series": /number series|missing number in series|संख्या श्रृंखला/i,
+  "Alphabet Series": /alphabet series|letter series|अक्षर श्रृंखला/i,
+  "Coding and Decoding": /coding|decoding|code language|कोडिंग|डिकोडिंग/i,
+  "Blood Relations": /blood relation|family relation|रक्त संबंध/i,
+  "Direction and Distance": /direction|distance|north|south|east|west|दिशा|दूरी/i,
+  "Order and Ranking": /ranking|order|position|rank|क्रम|रैंक|स्थान/i,
+  "Alphabet Test": /alphabet test|letter position|dictionary order|अक्षर परीक्षण/i,
+  "Number and Letter Arrangement": /number arrangement|letter arrangement|arrangement of letters|अक्षर व्यवस्था/i,
+  "Mathematical Operations": /mathematical operation|mathematical symbol|operator interchange|गणितीय संक्रिया/i,
+  "Venn Diagrams": /venn diagram|वेन आरेख/i,
+  "Syllogism": /syllogism|all statements|some statements|logical deduction|न्यायवाक्य/i,
+  "Statement and Conclusion": /statement.*conclusion|conclusion.*statement|कथन.*निष्कर्ष/i,
+  "Statement and Assumption": /statement.*assumption|assumption.*statement|कथन.*मान्यता/i,
+  "Seating Arrangement": /seating arrangement|sitting arrangement|बैठक व्यवस्था/i,
+  "Puzzle Test": /puzzle|floor based|box based puzzle|पहेली/i,
+  "Clock": /clock|घड़ी|कितने बजे/i,
+  "Calendar": /calendar|leap year|कैलेंडर|अधिवर्ष/i,
+  "Mirror Image": /mirror image|दर्पण प्रतिबिंब/i,
+  "Water Image": /water image|जल प्रतिबिंब/i,
+  "Paper Folding and Cutting": /paper folding|paper cutting|folding and cutting/i,
+  "Embedded Figures": /embedded figure|hidden figure|अंतर्निहित आकृति/i,
+  "Figure Counting": /figure counting|count the triangles|count the squares|आकृति गिनना/i,
+  "Missing Number": /missing number|find the missing|खोई हुई संख्या/i,
+  "Non-Verbal Reasoning": /non verbal|non-verbal|figure pattern|चित्रात्मक तर्क/i,
+},
 
   "Mathematics": {
     "Number System": /number system|natural number|integer|prime number|संख्या पद्धति|पूर्णांक|अभाज्य संख्या/i,
@@ -261,8 +271,7 @@ function classifyQuestion(category, q) {
     if (regex.test(text)) return topic;
   }
 
-  return validTopics[validTopics.length - 1];
-}
+return "Needs Review";}
 function isValidQuestion(q) {
   if (!q || typeof q.question !== "string" || !q.question.trim()) return false;
   if (!Array.isArray(q.options) || q.options.length !== 4) return false;
@@ -333,8 +342,16 @@ async function main() {
   await mongoose.connect(process.env.MONGO_URI);
   console.log("MongoDB connected.");
 
-// Process ONLY General Science. Other categories remain untouched.
-const categories = ["General Science"];  const banks = await QuestionBank.find({
+// Process ONLY Group D subjects.
+const categories = [
+  "Haryana GK",
+  "General Knowledge",
+  "Current Affairs",
+  "Reasoning",
+  "Mathematics",
+  "General Science",
+];
+ const banks = await QuestionBank.find({
     category: { $in: categories },
     difficulty: { $in: DIFFICULTIES },
   });
@@ -490,32 +507,44 @@ for (const topic of Object.keys(CONFIG[category]).filter(
     // Select the task with the lowest current question count.
     const task = pendingTasks[0];
 
-    const missing = TARGET_PER_DIFFICULTY - task.currentCount;
-    const requestSize = Math.min(BATCH_SIZE, missing);
+   const missing = Math.max(
+  0,
+  TARGET_PER_DIFFICULTY - task.currentCount
+);
 
-    console.log(
-      `\n[LOWEST PRIORITY] ${task.category} | ${task.topic} | ${task.difficulty}`
-    );
+if (missing === 0) {
+  console.log(
+    `⏭️ SKIPPED: ${task.category} | ${task.topic} | ${task.difficulty} already has 50 questions`
+  );
+  continue;
+}
 
-    console.log(
-      `Current: ${task.currentCount}/${TARGET_PER_DIFFICULTY} | Request: ${requestSize}`
-    );
+const requestSize = Math.min(BATCH_SIZE, missing);
 
-    try {
-      const generated = await generateBank(
-        `${task.category} - ${task.topic}`,
-        task.difficulty,
-        requestSize
-      );
+console.log(
+  `\n[LOWEST PRIORITY] ${task.category} | ${task.topic} | ${task.difficulty}`
+);
 
-      const added = await addQuestions(
-        task.bank,
-        generated,
-        task.topic,
-        task.difficulty,
-        task.knownKeys
-      );
+console.log(
+  `Current: ${task.currentCount}/${TARGET_PER_DIFFICULTY} | Request: ${requestSize}`
+);
 
+try {
+  const generated = await generateBank(
+    `${task.category} - ${task.topic}`,
+    task.difficulty,
+    requestSize
+  );
+
+  const limitedGenerated = (generated || []).slice(0, missing);
+
+  const added = await addQuestions(
+    task.bank,
+    limitedGenerated,
+    task.topic,
+    task.difficulty,
+    task.knownKeys
+  );
       task.currentCount += added;
       totalAdded += added;
 
